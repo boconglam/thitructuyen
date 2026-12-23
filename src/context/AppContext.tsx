@@ -297,7 +297,8 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
   const [classes, setClasses] = useState<SchoolClass[]>(() => {
     const saved = localStorage.getItem(`${STORAGE_KEY}_classes`);
-    return saved ? JSON.parse(saved) : initialClasses;
+    const parsed: SchoolClass[] = saved ? JSON.parse(saved) : initialClasses;
+    return parsed.map((c) => ({ ...c, campus: c.campus || 'Điểm chính' }));
   });
 
   const [teachers, setTeachers] = useState<Teacher[]>(() => {
@@ -1865,10 +1866,18 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   };
 
   // Official Rankings & Rules Management
+  const scopeLabel = (scope?: RankingRuleConfig['collectiveRankingScope']) =>
+    scope === 'by_grade'
+      ? 'Theo Khối'
+      : scope === 'by_campus'
+      ? 'Theo Điểm trường (Điểm chính / Phân hiệu)'
+      : 'Toàn trường';
+
   const updateRankingRules = (rules: RankingRuleConfig) => {
     const normalized: RankingRuleConfig = {
       ...rules,
       enableClassRanking: rules.enableClassRanking !== false,
+      collectiveRankingScope: rules.collectiveRankingScope || 'school',
     };
     setRankingRules(normalized);
     if (auth.currentUser) {
@@ -1879,8 +1888,10 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     logAction(
       'UPDATE',
       'EXAM',
-      `Cập nhật điều lệ xếp hạng cuộc thi (Xếp hạng tập thể lớp: ${
-        normalized.enableClassRanking ? 'Bật' : 'Tắt - Chỉ xếp hạng cá nhân'
+      `Cập nhật điều lệ xếp hạng cuộc thi (Tập thể lớp: ${
+        normalized.enableClassRanking
+          ? `Bật - ${scopeLabel(normalized.collectiveRankingScope)}`
+          : 'Tắt - Chỉ xếp hạng cá nhân'
       }).`
     );
   };
@@ -1903,6 +1914,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     const activeRules: RankingRuleConfig = {
       ...rawRules,
       enableClassRanking: rawRules.enableClassRanking !== false,
+      collectiveRankingScope: rawRules.collectiveRankingScope || 'school',
     };
     if (overrideRules) {
       setRankingRules(activeRules);
@@ -1964,7 +1976,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
     const summaryText =
       activeRules.enableClassRanking !== false
-        ? `${computed.eligibleCount} lớp đủ điều kiện tranh giải`
+        ? `${scopeLabel(activeRules.collectiveRankingScope)} — ${computed.eligibleCount} lớp đủ điều kiện tranh giải`
         : 'Chỉ xếp hạng cá nhân (tắt xếp hạng tập thể lớp)';
 
     logAction(
@@ -2060,7 +2072,14 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       const { data } = backupData;
       if (data.users) setUsers(data.users);
       if (data.academicYears) setAcademicYears(data.academicYears);
-      if (data.classes) setClasses(data.classes);
+      if (data.classes) {
+        setClasses(
+          data.classes.map((c: SchoolClass) => ({
+            ...c,
+            campus: c.campus || 'Điểm chính',
+          }))
+        );
+      }
       if (data.teachers) setTeachers(data.teachers);
       if (data.subjects) setSubjects(data.subjects);
       if (data.students) setStudents(data.students);
@@ -2072,7 +2091,11 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       if (data.classRankings) setClassRankings(data.classRankings);
       if (data.moodleConfig) setMoodleConfig(data.moodleConfig);
       if (data.rankingRules) {
-        setRankingRules({ ...initialRankingRules, ...data.rankingRules });
+        setRankingRules({
+          ...initialRankingRules,
+          ...data.rankingRules,
+          collectiveRankingScope: data.rankingRules.collectiveRankingScope || 'school',
+        });
       }
       if (data.publishedRankings) setPublishedRankings(data.publishedRankings);
 

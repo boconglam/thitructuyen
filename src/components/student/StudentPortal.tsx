@@ -1,7 +1,7 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useApp } from '../../context/AppContext';
-import { StudyTopic } from '../../types';
-import { formatDurationSeconds } from '../../utils/rankingEngine';
+import { StudyTopic, CollectiveRankingScope } from '../../types';
+import { formatDurationSeconds, groupClassRankingsByScope } from '../../utils/rankingEngine';
 import {
   FileText,
   Award,
@@ -29,6 +29,13 @@ export const StudentPortal: React.FC = () => {
 
   const [activeTab, setActiveTab] = useState<'exams' | 'history' | 'rankings' | 'topics'>('exams');
   const [selectedTopic, setSelectedTopic] = useState<StudyTopic | null>(null);
+  const [classScopeView, setClassScopeView] = useState<CollectiveRankingScope>(
+    () => latestPublishedRanking?.rulesSnapshot?.collectiveRankingScope || 'school'
+  );
+
+  useEffect(() => {
+    setClassScopeView(latestPublishedRanking?.rulesSnapshot?.collectiveRankingScope || 'school');
+  }, [latestPublishedRanking?.id, latestPublishedRanking?.rulesSnapshot?.collectiveRankingScope]);
 
   // Find student record for currently logged in student
   const student =
@@ -331,56 +338,146 @@ export const StudentPortal: React.FC = () => {
 
               {/* Class Collective Ranking (only shown when enabled in rules) */}
               {latestPublishedRanking.rulesSnapshot?.enableClassRanking !== false &&
-                latestPublishedRanking.classRankings.length > 0 && (
-                  <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-xs">
-                    <div className="p-4 border-b border-slate-100">
-                      <h4 className="font-bold text-slate-900 text-sm">Bảng Xếp Hạng Tập Thể Lớp</h4>
+                latestPublishedRanking.classRankings.length > 0 && (() => {
+                  const officialScope: CollectiveRankingScope =
+                    latestPublishedRanking.rulesSnapshot?.collectiveRankingScope || 'school';
+                  const grouped = groupClassRankingsByScope(
+                    latestPublishedRanking.classRankings,
+                    classScopeView
+                  );
+
+                  return (
+                    <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-xs">
+                      <div className="p-4 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                        <div>
+                          <h4 className="font-bold text-slate-900 text-sm">
+                            Bảng Xếp Hạng Tập Thể Lớp
+                          </h4>
+                          <p className="text-[11px] text-slate-500 mt-0.5">
+                            Phạm vi trao giải chính thức:{' '}
+                            <strong>
+                              {officialScope === 'by_grade'
+                                ? 'Theo Khối'
+                                : officialScope === 'by_campus'
+                                ? 'Theo Điểm trường (Điểm chính / Phân hiệu)'
+                                : 'Toàn trường'}
+                            </strong>
+                          </p>
+                        </div>
+
+                        <div className="inline-flex items-center bg-slate-100 p-1 rounded-xl gap-1">
+                          <button
+                            type="button"
+                            onClick={() => setClassScopeView('school')}
+                            className={`px-2.5 py-1 rounded-lg text-[11px] font-bold cursor-pointer ${
+                              classScopeView === 'school'
+                                ? 'bg-indigo-600 text-white'
+                                : 'text-slate-600 hover:bg-white'
+                            }`}
+                          >
+                            Toàn trường
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setClassScopeView('by_grade')}
+                            className={`px-2.5 py-1 rounded-lg text-[11px] font-bold cursor-pointer ${
+                              classScopeView === 'by_grade'
+                                ? 'bg-indigo-600 text-white'
+                                : 'text-slate-600 hover:bg-white'
+                            }`}
+                          >
+                            Theo Khối
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setClassScopeView('by_campus')}
+                            className={`px-2.5 py-1 rounded-lg text-[11px] font-bold cursor-pointer ${
+                              classScopeView === 'by_campus'
+                                ? 'bg-indigo-600 text-white'
+                                : 'text-slate-600 hover:bg-white'
+                            }`}
+                          >
+                            Theo Điểm trường
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="divide-y divide-slate-200">
+                        {grouped.map((grp) => (
+                          <div key={grp.groupKey}>
+                            {classScopeView !== 'school' && (
+                              <div className="px-4 py-2 bg-indigo-50/70 border-b border-indigo-100 flex items-center justify-between text-xs font-bold text-indigo-900">
+                                <span>{grp.groupLabel}</span>
+                                <span className="text-[11px] font-semibold text-indigo-700">
+                                  {grp.eligibleClasses}/{grp.totalClasses} lớp đủ ĐK • TB {grp.avgCompositeScore.toFixed(2)} đ
+                                </span>
+                              </div>
+                            )}
+                            <div className="overflow-x-auto">
+                              <table className="w-full text-left text-xs text-slate-600">
+                                <thead className="bg-slate-50 uppercase font-semibold text-slate-500 border-b border-slate-200">
+                                  <tr>
+                                    <th className="py-3 px-4">Hạng / Giải</th>
+                                    <th className="py-3 px-4">Lớp / Điểm trường</th>
+                                    <th className="py-3 px-4">Tham gia</th>
+                                    <th className="py-3 px-4">LT Bình quân</th>
+                                    <th className="py-3 px-4">Điểm thưởng</th>
+                                    <th className="py-3 px-4 text-right">Điểm tổng hợp</th>
+                                  </tr>
+                                </thead>
+                                <tbody className="divide-y divide-slate-100">
+                                  {grp.classes.map((cls) => {
+                                    const dispRank =
+                                      classScopeView === 'by_grade'
+                                        ? cls.gradeRank
+                                        : classScopeView === 'by_campus'
+                                        ? cls.campusRank
+                                        : cls.schoolRank ?? cls.rank;
+                                    return (
+                                      <tr
+                                        key={cls.classId}
+                                        className={!cls.isEligible ? 'bg-slate-50/70 opacity-75' : 'hover:bg-slate-50'}
+                                      >
+                                        <td className="py-3 px-4 font-bold">
+                                          {cls.isEligible ? (
+                                            <span className="inline-flex items-center gap-1.5">
+                                              <span>#{dispRank}</span>
+                                              {cls.awardTitle && officialScope === classScopeView && (
+                                                <span className="px-2 py-0.5 rounded-full text-[10px] bg-amber-100 text-amber-800 border border-amber-200">
+                                                  {cls.awardTitle}
+                                                </span>
+                                              )}
+                                            </span>
+                                          ) : (
+                                            <span className="text-[11px] text-rose-600 font-semibold">Không đủ điều kiện</span>
+                                          )}
+                                        </td>
+                                        <td className="py-3 px-4 font-bold text-slate-900">
+                                          Lớp {cls.className}{' '}
+                                          <span className="text-[10px] font-medium text-slate-500">
+                                            ({cls.campus || 'Điểm chính'})
+                                          </span>
+                                        </td>
+                                        <td className="py-3 px-4">
+                                          {cls.validParticipantCount}/{cls.fixedStudentCount} ({cls.participationRate.toFixed(1)}%)
+                                        </td>
+                                        <td className="py-3 px-4 font-semibold">{cls.theoreticalAverageScore.toFixed(2)}</td>
+                                        <td className="py-3 px-4 text-emerald-700 font-bold">+{cls.participationBonus}</td>
+                                        <td className="py-3 px-4 text-right font-black text-indigo-700">
+                                          {cls.compositeScore.toFixed(2)} / {latestPublishedRanking.rulesSnapshot.theoreticalMaxScale + Math.max(...latestPublishedRanking.rulesSnapshot.bonusBrackets.map((b) => b.points), 10)}
+                                        </td>
+                                      </tr>
+                                    );
+                                  })}
+                                </tbody>
+                              </table>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
                     </div>
-                    <div className="overflow-x-auto">
-                      <table className="w-full text-left text-xs text-slate-600">
-                        <thead className="bg-slate-50 uppercase font-semibold text-slate-500 border-b border-slate-200">
-                          <tr>
-                            <th className="py-3 px-4">Hạng / Giải</th>
-                            <th className="py-3 px-4">Lớp</th>
-                            <th className="py-3 px-4">Tham gia</th>
-                            <th className="py-3 px-4">LT Bình quân</th>
-                            <th className="py-3 px-4">Điểm thưởng</th>
-                            <th className="py-3 px-4 text-right">Điểm tổng hợp</th>
-                          </tr>
-                        </thead>
-                        <tbody className="divide-y divide-slate-100">
-                          {latestPublishedRanking.classRankings.map((cls) => (
-                            <tr key={cls.classId} className={!cls.isEligible ? 'bg-slate-50/70 opacity-75' : 'hover:bg-slate-50'}>
-                              <td className="py-3 px-4 font-bold">
-                                {cls.isEligible ? (
-                                  <span className="inline-flex items-center gap-1.5">
-                                    <span>#{cls.rank}</span>
-                                    {cls.awardTitle && (
-                                      <span className="px-2 py-0.5 rounded-full text-[10px] bg-amber-100 text-amber-800 border border-amber-200">
-                                        {cls.awardTitle}
-                                      </span>
-                                    )}
-                                  </span>
-                                ) : (
-                                  <span className="text-[11px] text-rose-600 font-semibold">Không đủ điều kiện</span>
-                                )}
-                              </td>
-                              <td className="py-3 px-4 font-bold text-slate-900">Lớp {cls.className}</td>
-                              <td className="py-3 px-4">
-                                {cls.validParticipantCount}/{cls.fixedStudentCount} ({cls.participationRate.toFixed(1)}%)
-                              </td>
-                              <td className="py-3 px-4 font-semibold">{cls.theoreticalAverageScore.toFixed(2)}</td>
-                              <td className="py-3 px-4 text-emerald-700 font-bold">+{cls.participationBonus}</td>
-                              <td className="py-3 px-4 text-right font-black text-indigo-700">
-                                {cls.compositeScore.toFixed(2)} / {latestPublishedRanking.rulesSnapshot.theoreticalMaxScale + Math.max(...latestPublishedRanking.rulesSnapshot.bonusBrackets.map((b) => b.points), 10)}
-                              </td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </div>
-                  </div>
-                )}
+                  );
+                })()}
 
               {/* Individual Ranking */}
               <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-xs">

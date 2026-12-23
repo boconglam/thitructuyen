@@ -124,6 +124,7 @@ export function downloadClassTemplate() {
     {
       'Tên lớp': '12A3',
       'Khối': 12,
+      'Điểm trường': 'Điểm chính',
       'Phòng học': 'Phòng 305 - Khu A',
       'Sĩ số': 40,
       'Sĩ số chốt': 40,
@@ -132,6 +133,7 @@ export function downloadClassTemplate() {
     {
       'Tên lớp': '11A2',
       'Khối': 11,
+      'Điểm trường': 'Phân hiệu',
       'Phòng học': 'Phòng 202 - Khu B',
       'Sĩ số': 38,
       'Sĩ số chốt': 38,

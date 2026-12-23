@@ -6,6 +6,8 @@ import {
   RankingRuleConfig,
   IndividualRankEntry,
   ClassRankResult,
+  CollectiveRankingScope,
+  SchoolCampus,
 } from '../types';
 
 export function parseAttemptDurationSeconds(startTime?: string, submitTime?: string, fallbackMinutes = 45): number {
@@ -289,6 +291,7 @@ export function calculateContestRankings({
       classId: cls.id,
       className: cls.name,
       grade: cls.grade,
+      campus: cls.campus || 'Điểm chính',
       homeroomTeacherName: cls.homeroomTeacherName,
       fixedStudentCount,
       validParticipantCount,
@@ -302,6 +305,9 @@ export function calculateContestRankings({
       averageIndividualRank,
       averageCompletionSeconds,
       rank: null,
+      schoolRank: null,
+      gradeRank: null,
+      campusRank: null,
       awardTitle: null,
       awardValue: null,
     };
@@ -343,38 +349,68 @@ export function calculateContestRankings({
     }
   };
 
-  eligibleClasses.sort((a, b) => {
-    const compDiff = b.compositeScore - a.compositeScore;
-    if (Math.abs(compDiff) > 0.005) return compDiff;
+  const sortGroup = (list: ClassRankResult[]) => {
+    return [...list].sort((a, b) => {
+      const compDiff = b.compositeScore - a.compositeScore;
+      if (Math.abs(compDiff) > 0.005) return compDiff;
 
-    for (const crit of rules.tieBreakerOrder) {
-      const diff = compareTieBreaker(a, b, crit);
-      if (Math.abs(diff) > 0.005) {
-        return diff;
-      }
-    }
-    return a.className.localeCompare(b.className);
-  });
-
-  // Detect ties on compositeScore to annotate tieBreakNote cleanly
-  for (let i = 0; i < eligibleClasses.length; i++) {
-    const curr = eligibleClasses[i];
-    const prev = i > 0 ? eligibleClasses[i - 1] : null;
-    if (prev && Math.abs(prev.compositeScore - curr.compositeScore) <= 0.005) {
       for (const crit of rules.tieBreakerOrder) {
-        const diff = compareTieBreaker(prev, curr, crit);
+        const diff = compareTieBreaker(a, b, crit);
         if (Math.abs(diff) > 0.005) {
-          prev.tieBreakNote = prev.tieBreakNote || `Phân định bằng ${tieLabel(crit)}`;
-          curr.tieBreakNote = `Phân định bằng ${tieLabel(crit)}`;
-          break;
+          return diff;
+        }
+      }
+      return a.className.localeCompare(b.className);
+    });
+  };
+
+  const annotateTies = (sortedList: ClassRankResult[]) => {
+    for (let i = 0; i < sortedList.length; i++) {
+      const curr = sortedList[i];
+      const prev = i > 0 ? sortedList[i - 1] : null;
+      if (prev && Math.abs(prev.compositeScore - curr.compositeScore) <= 0.005) {
+        for (const crit of rules.tieBreakerOrder) {
+          const diff = compareTieBreaker(prev, curr, crit);
+          if (Math.abs(diff) > 0.005) {
+            prev.tieBreakNote = prev.tieBreakNote || `Phân định bằng ${tieLabel(crit)}`;
+            curr.tieBreakNote = `Phân định bằng ${tieLabel(crit)}`;
+            break;
+          }
         }
       }
     }
-  }
+  };
 
-  // 5. Assign Ranks & Awards (Nhất, Nhì, Ba) according to prize configuration
+  // School-wide ranking
+  const sortedSchoolEligible = sortGroup(eligibleClasses);
+  sortedSchoolEligible.forEach((cls, idx) => {
+    cls.schoolRank = idx + 1;
+  });
+
+  // Grade-level ranking
+  const distinctGrades = Array.from(new Set(eligibleClasses.map((c) => c.grade))).sort(
+    (a, b) => b - a
+  );
+  distinctGrades.forEach((g) => {
+    const gradeGroup = sortGroup(eligibleClasses.filter((c) => c.grade === g));
+    gradeGroup.forEach((cls, idx) => {
+      cls.gradeRank = idx + 1;
+    });
+  });
+
+  // Campus-level ranking (Điểm chính / Phân hiệu)
+  const campusOrder: SchoolCampus[] = ['Điểm chính', 'Phân hiệu'];
+  campusOrder.forEach((camp) => {
+    const campusGroup = sortGroup(
+      eligibleClasses.filter((c) => (c.campus || 'Điểm chính') === camp)
+    );
+    campusGroup.forEach((cls, idx) => {
+      cls.campusRank = idx + 1;
+    });
+  });
+
+  // 5. Assign official Ranks & Awards according to collectiveRankingScope
   const sortedPrizes = [...rules.prizes].sort((a, b) => a.rank - b.rank);
-  let awardCursor = 0;
   const awardSlots: { title: string; value: string }[] = [];
   sortedPrizes.forEach((p) => {
     for (let k = 0; k < Math.max(0, p.count); k++) {
@@ -382,20 +418,192 @@ export function calculateContestRankings({
     }
   });
 
-  eligibleClasses.forEach((cls, idx) => {
-    cls.rank = idx + 1;
-    if (awardCursor < awardSlots.length) {
-      cls.awardTitle = awardSlots[awardCursor].title;
-      cls.awardValue = awardSlots[awardCursor].value;
-      awardCursor++;
-    }
+  const distributeAwardsToGroup = (
+    group: ClassRankResult[],
+    scopeLabel: string,
+    rankSelector: (c: ClassRankResult) => number | null | undefined
+  ) => {
+    annotateTies(group);
+    group.forEach((cls, idx) => {
+      cls.rank = rankSelector(cls) ?? idx + 1;
+      cls.rankingScopeLabel = scopeLabel;
+      if (idx < awardSlots.length) {
+        cls.awardTitle = awardSlots[idx].title;
+        cls.awardValue = awardSlots[idx].value;
+      }
+    });
+  };
+
+  const scope: CollectiveRankingScope = rules.collectiveRankingScope || 'school';
+  let orderedEligible: ClassRankResult[] = [];
+
+  if (scope === 'by_grade') {
+    distinctGrades.forEach((g) => {
+      const gradeGroup = sortGroup(eligibleClasses.filter((c) => c.grade === g));
+      distributeAwardsToGroup(gradeGroup, `Khối ${g}`, (c) => c.gradeRank);
+      orderedEligible.push(...gradeGroup);
+    });
+  } else if (scope === 'by_campus') {
+    campusOrder.forEach((camp) => {
+      const campusGroup = sortGroup(
+        eligibleClasses.filter((c) => (c.campus || 'Điểm chính') === camp)
+      );
+      distributeAwardsToGroup(campusGroup, camp, (c) => c.campusRank);
+      orderedEligible.push(...campusGroup);
+    });
+  } else {
+    distributeAwardsToGroup(sortedSchoolEligible, 'Toàn trường', (c) => c.schoolRank);
+    orderedEligible = sortedSchoolEligible;
+  }
+
+  // Ensure ineligible classes also carry clean scope label
+  ineligibleClasses.forEach((cls) => {
+    cls.rankingScopeLabel =
+      scope === 'by_grade'
+        ? `Khối ${cls.grade}`
+        : scope === 'by_campus'
+        ? cls.campus || 'Điểm chính'
+        : 'Toàn trường';
   });
 
   return {
     individualRankings,
-    classRankings: [...eligibleClasses, ...ineligibleClasses],
+    classRankings: [...orderedEligible, ...ineligibleClasses],
     eligibleCount: eligibleClasses.length,
     ineligibleCount: ineligibleClasses.length,
     validAttemptCount: validAttempts.length,
   };
+}
+
+export interface CollectiveGroupSummary {
+  groupKey: string;
+  groupLabel: string;
+  totalClasses: number;
+  eligibleClasses: number;
+  totalFixedStudents: number;
+  totalParticipants: number;
+  participationRate: number;
+  avgCompositeScore: number;
+  avgTheoreticalScore: number;
+  topClass: ClassRankResult | null;
+  classes: ClassRankResult[];
+}
+
+function buildGroupSummary(
+  groupKey: string,
+  groupLabel: string,
+  rawList: ClassRankResult[],
+  viewScope: CollectiveRankingScope
+): CollectiveGroupSummary {
+  const rankValue = (c: ClassRankResult): number => {
+    if (!c.isEligible) return 99999;
+    if (viewScope === 'by_grade') return c.gradeRank ?? c.rank ?? 9999;
+    if (viewScope === 'by_campus') return c.campusRank ?? c.rank ?? 9999;
+    return c.schoolRank ?? c.rank ?? 9999;
+  };
+
+  const sorted = [...rawList].sort((a, b) => {
+    if (a.isEligible !== b.isEligible) return a.isEligible ? -1 : 1;
+    const rDiff = rankValue(a) - rankValue(b);
+    if (rDiff !== 0) return rDiff;
+    return b.compositeScore - a.compositeScore;
+  });
+
+  // Backfill sequential display rank for eligible items if snapshot predates multi-scope fields
+  let fallbackCounter = 1;
+  const normalizedClasses = sorted.map((cls) => {
+    if (!cls.isEligible) return cls;
+    const existingRank =
+      viewScope === 'by_grade'
+        ? cls.gradeRank
+        : viewScope === 'by_campus'
+        ? cls.campusRank
+        : cls.schoolRank ?? cls.rank;
+    const effectiveRank = existingRank ?? fallbackCounter;
+    fallbackCounter++;
+    return {
+      ...cls,
+      ...(viewScope === 'by_grade' ? { gradeRank: effectiveRank } : {}),
+      ...(viewScope === 'by_campus' ? { campusRank: effectiveRank } : {}),
+      ...(viewScope === 'school' ? { schoolRank: effectiveRank } : {}),
+    };
+  });
+
+  const eligible = normalizedClasses.filter((c) => c.isEligible);
+  const withParticipants = normalizedClasses.filter((c) => c.validParticipantCount > 0);
+  const totalFixedStudents = normalizedClasses.reduce((s, c) => s + c.fixedStudentCount, 0);
+  const totalParticipants = normalizedClasses.reduce((s, c) => s + c.validParticipantCount, 0);
+  const participationRate =
+    totalFixedStudents > 0
+      ? Number(((totalParticipants / totalFixedStudents) * 100).toFixed(1))
+      : 0;
+  const avgCompositeScore =
+    withParticipants.length > 0
+      ? Number(
+          (
+            withParticipants.reduce((s, c) => s + c.compositeScore, 0) /
+            withParticipants.length
+          ).toFixed(2)
+        )
+      : 0;
+  const avgTheoreticalScore =
+    withParticipants.length > 0
+      ? Number(
+          (
+            withParticipants.reduce((s, c) => s + c.theoreticalAverageScore, 0) /
+            withParticipants.length
+          ).toFixed(2)
+        )
+      : 0;
+
+  return {
+    groupKey,
+    groupLabel,
+    totalClasses: normalizedClasses.length,
+    eligibleClasses: eligible.length,
+    totalFixedStudents,
+    totalParticipants,
+    participationRate,
+    avgCompositeScore,
+    avgTheoreticalScore,
+    topClass: eligible[0] || null,
+    classes: normalizedClasses,
+  };
+}
+
+export function groupClassRankingsByScope(
+  classRankings: ClassRankResult[],
+  viewScope: CollectiveRankingScope
+): CollectiveGroupSummary[] {
+  if (viewScope === 'by_grade') {
+    const grades = Array.from(new Set(classRankings.map((c) => c.grade))).sort((a, b) => b - a);
+    return grades.map((g) =>
+      buildGroupSummary(
+        `grade-${g}`,
+        `Khối ${g}`,
+        classRankings.filter((c) => c.grade === g),
+        'by_grade'
+      )
+    );
+  }
+
+  if (viewScope === 'by_campus') {
+    const campuses: SchoolCampus[] = ['Điểm chính', 'Phân hiệu'];
+    return campuses
+      .map((camp) => ({
+        camp,
+        items: classRankings.filter((c) => (c.campus || 'Điểm chính') === camp),
+      }))
+      .filter((entry) => entry.items.length > 0)
+      .map((entry) =>
+        buildGroupSummary(
+          entry.camp === 'Điểm chính' ? 'campus-main' : 'campus-branch',
+          entry.camp,
+          entry.items,
+          'by_campus'
+        )
+      );
+  }
+
+  return [buildGroupSummary('school', 'Toàn trường', classRankings, 'school')];
 }

@@ -86,6 +86,7 @@
         "id": { "type": "string" },
         "name": { "type": "string" },
         "grade": { "type": "number" },
+        "campus": { "type": "string", "enum": ["Điểm chính", "Phân hiệu"] },
         "academicYearId": { "type": "string" },
         "homeroomTeacherId": { "type": "string" },
         "homeroomTeacherName": { "type": "string" },

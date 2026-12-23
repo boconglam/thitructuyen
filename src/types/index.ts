@@ -59,10 +59,15 @@ export interface AcademicYear {
   }[];
 }
 
+export type SchoolCampus = 'Điểm chính' | 'Phân hiệu';
+
+export type CollectiveRankingScope = 'school' | 'by_grade' | 'by_campus';
+
 export interface SchoolClass {
   id: string;
   name: string; // e.g., "12A1", "11B2"
   grade: number; // 10, 11, 12
+  campus?: SchoolCampus; // Điểm chính hoặc Phân hiệu (mặc định: Điểm chính)
   academicYearId: string;
   homeroomTeacherId?: string;
   homeroomTeacherName?: string;
@@ -306,6 +311,7 @@ export interface PrizeConfig {
 
 export interface RankingRuleConfig {
   enableClassRanking?: boolean; // Tùy chọn có/không xếp hạng theo tập thể lớp (mặc định: true)
+  collectiveRankingScope?: CollectiveRankingScope; // Toàn trường | Theo Khối | Theo Điểm trường
   minParticipationRate: number; // Default: 75 (strictly > 75% unless minParticipationStrictGreater is false)
   minParticipationStrictGreater: boolean;
   theoreticalMaxScale: number; // Default: 100 (so composite max = 100 + 10 = 110)
@@ -333,6 +339,7 @@ export interface ClassRankResult {
   classId: string;
   className: string;
   grade: number;
+  campus?: SchoolCampus;
   homeroomTeacherName?: string;
   fixedStudentCount: number; // Sĩ số chốt (mẫu số cố định)
   validParticipantCount: number; // Số HS có bài thi hợp lệ
@@ -345,7 +352,11 @@ export interface ClassRankResult {
   compositeScore: number; // Điểm tổng hợp = Điểm LT bình quân + Điểm thưởng (max 110)
   averageIndividualRank: number; // Thứ hạng bình quân cá nhân toàn cuộc thi
   averageCompletionSeconds: number; // Thời gian làm bài bình quân (giây)
-  rank: number | null; // null if not eligible
+  rank: number | null; // Hạng chính thức theo phạm vi xếp hạng được cấu hình
+  schoolRank?: number | null; // Hạng toàn trường
+  gradeRank?: number | null; // Hạng trong khối
+  campusRank?: number | null; // Hạng trong điểm trường
+  rankingScopeLabel?: string; // 'Toàn trường' | 'Khối 12' | 'Điểm chính' | 'Phân hiệu'
   awardTitle?: string | null;
   awardValue?: string | null;
   tieBreakNote?: string;

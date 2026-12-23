@@ -1,6 +1,6 @@
 import React, { useState, useRef } from 'react';
 import { useApp } from '../../context/AppContext';
-import { SchoolClass } from '../../types';
+import { SchoolClass, SchoolCampus } from '../../types';
 import {
   School,
   Plus,
@@ -39,6 +39,7 @@ export const ClassManagement: React.FC = () => {
 
   const [searchTerm, setSearchTerm] = useState('');
   const [gradeFilter, setGradeFilter] = useState<string>('all');
+  const [campusFilter, setCampusFilter] = useState<string>('all');
   const [selectedClassIds, setSelectedClassIds] = useState<string[]>([]);
   const [confirmBulkDelete, setConfirmBulkDelete] = useState(false);
 
@@ -50,6 +51,7 @@ export const ClassManagement: React.FC = () => {
   const [formData, setFormData] = useState({
     name: '',
     grade: 12,
+    campus: 'Điểm chính' as SchoolCampus,
     homeroomTeacherId: '',
     room: '',
     studentCount: 35,
@@ -61,6 +63,7 @@ export const ClassManagement: React.FC = () => {
   const [isBulkEditOpen, setIsBulkEditOpen] = useState(false);
   const [bulkEditForm, setBulkEditForm] = useState({
     grade: 'keep',
+    campus: 'keep',
     lockAction: 'keep',
     homeroomTeacherId: 'keep',
     syncDenominatorFromRoster: false,
@@ -74,7 +77,9 @@ export const ClassManagement: React.FC = () => {
   const filteredClasses = classes.filter((c) => {
     const matchesSearch = c.name.toLowerCase().includes(searchTerm.toLowerCase());
     const matchesGrade = gradeFilter === 'all' || c.grade === Number(gradeFilter);
-    return matchesSearch && matchesGrade;
+    const classCampus = c.campus || 'Điểm chính';
+    const matchesCampus = campusFilter === 'all' || classCampus === campusFilter;
+    return matchesSearch && matchesGrade && matchesCampus;
   });
 
   const isAllSelected =
@@ -102,6 +107,7 @@ export const ClassManagement: React.FC = () => {
     setFormData({
       name: '',
       grade: 12,
+      campus: 'Điểm chính',
       homeroomTeacherId: teachers[0]?.id || '',
       room: '',
       studentCount: 35,
@@ -117,6 +123,7 @@ export const ClassManagement: React.FC = () => {
     setFormData({
       name: c.name,
       grade: c.grade,
+      campus: c.campus || 'Điểm chính',
       homeroomTeacherId: c.homeroomTeacherId || '',
       room: c.room || '',
       studentCount: c.studentCount,
@@ -141,6 +148,7 @@ export const ClassManagement: React.FC = () => {
       updateClass(editingClass.id, {
         name: formData.name.trim(),
         grade: Number(formData.grade),
+        campus: formData.campus,
         homeroomTeacherId: formData.homeroomTeacherId,
         homeroomTeacherName: teacher?.fullName,
         room: formData.room,
@@ -152,6 +160,7 @@ export const ClassManagement: React.FC = () => {
       addClass({
         name: formData.name.trim(),
         grade: Number(formData.grade),
+        campus: formData.campus,
         academicYearId: currentAcademicYear.id,
         homeroomTeacherId: formData.homeroomTeacherId,
         homeroomTeacherName: teacher?.fullName,
@@ -171,6 +180,9 @@ export const ClassManagement: React.FC = () => {
     const patch: Partial<SchoolClass> = {};
     if (bulkEditForm.grade !== 'keep') {
       patch.grade = Number(bulkEditForm.grade);
+    }
+    if (bulkEditForm.campus !== 'keep') {
+      patch.campus = bulkEditForm.campus as SchoolCampus;
     }
     if (bulkEditForm.lockAction === 'lock') {
       patch.isLocked = true;
@@ -205,6 +217,7 @@ export const ClassManagement: React.FC = () => {
       STT: idx + 1,
       'Tên lớp': c.name,
       'Khối': c.grade,
+      'Điểm trường': c.campus || 'Điểm chính',
       'Phòng học': c.room || '',
       'Sĩ số danh sách': getRosterCount(c.id),
       'Sĩ số chốt mẫu số thi': c.lockedStudentCount ?? c.studentCount,
@@ -212,6 +225,14 @@ export const ClassManagement: React.FC = () => {
       'Trạng thái sổ': c.isLocked ? 'Đã khóa' : 'Đang mở',
     }));
     exportToExcel(data, `Danh_Sach_Lop_${new Date().toISOString().slice(0, 10)}`, 'DanhSachLop');
+  };
+
+  const normalizeCampus = (raw: unknown): SchoolCampus => {
+    const val = String(raw || '').trim().toLowerCase();
+    if (val.includes('phân hiệu') || val.includes('phan hieu') || val === 'branch') {
+      return 'Phân hiệu';
+    }
+    return 'Điểm chính';
   };
 
   const handleImportFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -235,6 +256,7 @@ export const ClassManagement: React.FC = () => {
 
         existingNames.add(rawName.toUpperCase());
         const gradeVal = Number(row['Khối'] || row['Khoi'] || 12);
+        const campusVal = normalizeCampus(row['Điểm trường'] || row['Diem truong'] || row['Cơ sở']);
         const roomVal = String(row['Phòng học'] || row['Phòng'] || '').trim();
         const countVal = Number(row['Sĩ số'] || row['Si so'] || 35) || 35;
         const lockedCountVal = Number(row['Sĩ số chốt'] || row['Sĩ số chốt mẫu số thi'] || countVal) || countVal;
@@ -246,6 +268,7 @@ export const ClassManagement: React.FC = () => {
         newClasses.push({
           name: rawName,
           grade: gradeVal,
+          campus: campusVal,
           academicYearId: currentAcademicYear.id,
           homeroomTeacherId: matchedTeacher?.id,
           homeroomTeacherName: matchedTeacher?.fullName || gvcnName || undefined,
@@ -342,7 +365,7 @@ export const ClassManagement: React.FC = () => {
           />
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 flex-wrap">
           <Filter className="w-4 h-4 text-slate-400" />
           <select
             value={gradeFilter}
@@ -353,6 +376,16 @@ export const ClassManagement: React.FC = () => {
             <option value="12">Khối 12</option>
             <option value="11">Khối 11</option>
             <option value="10">Khối 10</option>
+          </select>
+
+          <select
+            value={campusFilter}
+            onChange={(e) => setCampusFilter(e.target.value)}
+            className="text-sm bg-white border border-slate-200 rounded-lg px-3 py-2 text-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500"
+          >
+            <option value="all">Tất cả điểm trường</option>
+            <option value="Điểm chính">Điểm chính</option>
+            <option value="Phân hiệu">Phân hiệu</option>
           </select>
         </div>
       </div>
@@ -436,7 +469,7 @@ export const ClassManagement: React.FC = () => {
             >
               <div>
                 <div className="flex items-center justify-between mb-3">
-                  <div className="flex items-center gap-2">
+                  <div className="flex items-center gap-1.5 flex-wrap">
                     <input
                       type="checkbox"
                       checked={isSelected}
@@ -445,6 +478,15 @@ export const ClassManagement: React.FC = () => {
                     />
                     <span className="px-2.5 py-1 rounded-md text-xs font-bold bg-indigo-50 text-indigo-700 border border-indigo-100">
                       Khối {c.grade}
+                    </span>
+                    <span
+                      className={`px-2 py-1 rounded-md text-[11px] font-bold border ${
+                        (c.campus || 'Điểm chính') === 'Phân hiệu'
+                          ? 'bg-amber-50 text-amber-700 border-amber-200'
+                          : 'bg-sky-50 text-sky-700 border-sky-200'
+                      }`}
+                    >
+                      {c.campus || 'Điểm chính'}
                     </span>
                   </div>
                   {c.isLocked ? (
@@ -539,7 +581,7 @@ export const ClassManagement: React.FC = () => {
             )}
 
             <form onSubmit={handleSubmit} className="space-y-4">
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-3 gap-3">
                 <div>
                   <label className="block text-xs font-semibold uppercase tracking-wider text-slate-600 mb-1">
                     Tên lớp *
@@ -560,11 +602,26 @@ export const ClassManagement: React.FC = () => {
                   <select
                     value={formData.grade}
                     onChange={(e) => setFormData({ ...formData, grade: Number(e.target.value) })}
-                    className="w-full px-3.5 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500"
+                    className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500"
                   >
                     <option value={12}>Khối 12</option>
                     <option value={11}>Khối 11</option>
                     <option value={10}>Khối 10</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold uppercase tracking-wider text-slate-600 mb-1">
+                    Điểm trường *
+                  </label>
+                  <select
+                    value={formData.campus}
+                    onChange={(e) =>
+                      setFormData({ ...formData, campus: e.target.value as SchoolCampus })
+                    }
+                    className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500"
+                  >
+                    <option value="Điểm chính">Điểm chính</option>
+                    <option value="Phân hiệu">Phân hiệu</option>
                   </select>
                 </div>
               </div>
@@ -705,18 +762,32 @@ export const ClassManagement: React.FC = () => {
             </div>
 
             <form onSubmit={handleBulkEditSubmit} className="space-y-4">
-              <div>
-                <label className="block text-xs font-semibold text-slate-600 mb-1">Cập nhật Khối</label>
-                <select
-                  value={bulkEditForm.grade}
-                  onChange={(e) => setBulkEditForm({ ...bulkEditForm, grade: e.target.value })}
-                  className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg"
-                >
-                  <option value="keep">-- Giữ nguyên --</option>
-                  <option value="12">Khối 12</option>
-                  <option value="11">Khối 11</option>
-                  <option value="10">Khối 10</option>
-                </select>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-600 mb-1">Cập nhật Khối</label>
+                  <select
+                    value={bulkEditForm.grade}
+                    onChange={(e) => setBulkEditForm({ ...bulkEditForm, grade: e.target.value })}
+                    className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg"
+                  >
+                    <option value="keep">-- Giữ nguyên --</option>
+                    <option value="12">Khối 12</option>
+                    <option value="11">Khối 11</option>
+                    <option value="10">Khối 10</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-600 mb-1">Cập nhật Điểm trường</label>
+                  <select
+                    value={bulkEditForm.campus}
+                    onChange={(e) => setBulkEditForm({ ...bulkEditForm, campus: e.target.value })}
+                    className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg"
+                  >
+                    <option value="keep">-- Giữ nguyên --</option>
+                    <option value="Điểm chính">Điểm chính</option>
+                    <option value="Phân hiệu">Phân hiệu</option>
+                  </select>
+                </div>
               </div>
 
               <div>

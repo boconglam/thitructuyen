@@ -1,7 +1,7 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useApp } from '../../context/AppContext';
-import { Exam, StudyTopic, Student } from '../../types';
-import { formatDurationSeconds } from '../../utils/rankingEngine';
+import { Exam, StudyTopic, Student, CollectiveRankingScope } from '../../types';
+import { formatDurationSeconds, groupClassRankingsByScope } from '../../utils/rankingEngine';
 import {
   ShieldCheck,
   Lock,
@@ -102,6 +102,17 @@ export const LoginPage: React.FC = () => {
   // Moodle syncing state
   const [isSyncingMoodle, setIsSyncingMoodle] = useState(false);
   const [moodleSyncResult, setMoodleSyncResult] = useState<string | null>(null);
+
+  // Public collective ranking scope view state
+  const [publicClassScopeView, setPublicClassScopeView] = useState<CollectiveRankingScope>(
+    () => latestPublishedRanking?.rulesSnapshot?.collectiveRankingScope || 'school'
+  );
+
+  useEffect(() => {
+    setPublicClassScopeView(
+      latestPublishedRanking?.rulesSnapshot?.collectiveRankingScope || 'school'
+    );
+  }, [latestPublishedRanking?.id, latestPublishedRanking?.rulesSnapshot?.collectiveRankingScope]);
 
   const handleGoogleEmailLogin = async (loginHint?: string) => {
     setErrorMsg('');
@@ -854,67 +865,148 @@ export const LoginPage: React.FC = () => {
 
                 {/* Right Column: Official Class Collective Rankings (only when enabled) */}
                 {latestPublishedRanking.rulesSnapshot?.enableClassRanking !== false &&
-                  latestPublishedRanking.classRankings.length > 0 && (
-                  <div className="lg:col-span-7 bg-slate-900/90 border border-slate-800 rounded-3xl p-6 shadow-xl">
-                    <div className="flex items-center justify-between pb-3 border-b border-slate-800 mb-4">
-                      <div className="flex items-center gap-2">
-                        <Trophy className="w-5 h-5 text-amber-400" />
-                        <h3 className="font-extrabold text-sm text-white uppercase tracking-wider">
-                          Xếp Hạng Tập Thể Lớp ({latestPublishedRanking.rulesSnapshot.minParticipationRate}%+ tham gia)
-                        </h3>
-                      </div>
-                      <span className="text-xs text-slate-400 font-mono">Năm học {currentAcademicYear.code}</span>
-                    </div>
+                  latestPublishedRanking.classRankings.length > 0 && (() => {
+                    const officialScope: CollectiveRankingScope =
+                      latestPublishedRanking.rulesSnapshot?.collectiveRankingScope || 'school';
+                    const grouped = groupClassRankingsByScope(
+                      latestPublishedRanking.classRankings,
+                      publicClassScopeView
+                    );
 
-                    <div className="overflow-x-auto">
-                      <table className="w-full text-left text-xs">
-                        <thead>
-                          <tr className="border-b border-slate-800 text-slate-400 uppercase tracking-wider">
-                            <th className="py-2.5 px-3">Hạng / Giải</th>
-                            <th className="py-2.5 px-3">Lớp</th>
-                            <th className="py-2.5 px-3">Tham gia</th>
-                            <th className="py-2.5 px-3">LT Bình quân</th>
-                            <th className="py-2.5 px-3">Thưởng</th>
-                            <th className="py-2.5 px-3 text-right">Tổng hợp (/110)</th>
-                          </tr>
-                        </thead>
-                        <tbody className="divide-y divide-slate-800/60">
-                          {latestPublishedRanking.classRankings.map((cls) => (
-                            <tr key={cls.classId} className="hover:bg-slate-800/40 transition-colors">
-                              <td className="py-3 px-3 font-black">
-                                {cls.isEligible ? (
-                                  <div className="flex items-center gap-1.5 flex-wrap">
-                                    <span className="text-amber-300">#{cls.rank}</span>
-                                    {cls.awardTitle && (
-                                      <span className="px-2 py-0.5 rounded-full text-[10px] bg-amber-500/20 text-amber-300 border border-amber-500/30">
-                                        {cls.awardTitle}
-                                      </span>
-                                    )}
-                                  </div>
-                                ) : (
-                                  <span className="text-[11px] text-rose-400">Không đủ ĐK</span>
-                                )}
-                              </td>
-                              <td className="py-3 px-3 font-bold text-white">Lớp {cls.className}</td>
-                              <td className="py-3 px-3 text-slate-300">
-                                {cls.validParticipantCount}/{cls.fixedStudentCount} ({cls.participationRate.toFixed(1)}%)
-                              </td>
-                              <td className="py-3 px-3 font-bold text-indigo-300">
-                                {cls.theoreticalAverageScore.toFixed(2)}
-                              </td>
-                              <td className="py-3 px-3 text-emerald-400 font-bold">
-                                +{cls.participationBonus}
-                              </td>
-                              <td className="py-3 px-3 text-right font-black text-amber-400">
-                                {cls.compositeScore.toFixed(2)} đ
-                              </td>
-                            </tr>
+                    return (
+                      <div className="lg:col-span-7 bg-slate-900/90 border border-slate-800 rounded-3xl p-6 shadow-xl space-y-4">
+                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-slate-800">
+                          <div>
+                            <div className="flex items-center gap-2">
+                              <Trophy className="w-5 h-5 text-amber-400" />
+                              <h3 className="font-extrabold text-sm text-white uppercase tracking-wider">
+                                Xếp Hạng Tập Thể Lớp ({latestPublishedRanking.rulesSnapshot.minParticipationRate}%+ tham gia)
+                              </h3>
+                            </div>
+                            <span className="text-[11px] text-slate-400 block mt-0.5">
+                              Năm học {currentAcademicYear.code} • Trao giải:{' '}
+                              {officialScope === 'by_grade'
+                                ? 'Theo Khối'
+                                : officialScope === 'by_campus'
+                                ? 'Theo Điểm trường'
+                                : 'Toàn trường'}
+                            </span>
+                          </div>
+
+                          <div className="inline-flex items-center bg-slate-800 p-1 rounded-xl gap-1 border border-slate-700">
+                            <button
+                              type="button"
+                              onClick={() => setPublicClassScopeView('school')}
+                              className={`px-2.5 py-1 rounded-lg text-[11px] font-bold cursor-pointer ${
+                                publicClassScopeView === 'school'
+                                  ? 'bg-indigo-600 text-white'
+                                  : 'text-slate-300 hover:bg-slate-700'
+                              }`}
+                            >
+                              Toàn trường
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setPublicClassScopeView('by_grade')}
+                              className={`px-2.5 py-1 rounded-lg text-[11px] font-bold cursor-pointer ${
+                                publicClassScopeView === 'by_grade'
+                                  ? 'bg-indigo-600 text-white'
+                                  : 'text-slate-300 hover:bg-slate-700'
+                              }`}
+                            >
+                              Theo Khối
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setPublicClassScopeView('by_campus')}
+                              className={`px-2.5 py-1 rounded-lg text-[11px] font-bold cursor-pointer ${
+                                publicClassScopeView === 'by_campus'
+                                  ? 'bg-indigo-600 text-white'
+                                  : 'text-slate-300 hover:bg-slate-700'
+                              }`}
+                            >
+                              Theo Điểm trường
+                            </button>
+                          </div>
+                        </div>
+
+                        <div className="space-y-4">
+                          {grouped.map((grp) => (
+                            <div key={grp.groupKey} className="space-y-2">
+                              {publicClassScopeView !== 'school' && (
+                                <div className="flex items-center justify-between px-3 py-1.5 rounded-xl bg-slate-800/80 border border-slate-700 text-xs">
+                                  <span className="font-bold text-indigo-300">{grp.groupLabel}</span>
+                                  <span className="text-[11px] text-slate-300">
+                                    {grp.eligibleClasses}/{grp.totalClasses} lớp đủ ĐK • TB {grp.avgCompositeScore.toFixed(2)} đ
+                                  </span>
+                                </div>
+                              )}
+                              <div className="overflow-x-auto">
+                                <table className="w-full text-left text-xs">
+                                  <thead>
+                                    <tr className="border-b border-slate-800 text-slate-400 uppercase tracking-wider">
+                                      <th className="py-2.5 px-3">Hạng / Giải</th>
+                                      <th className="py-2.5 px-3">Lớp / Điểm trường</th>
+                                      <th className="py-2.5 px-3">Tham gia</th>
+                                      <th className="py-2.5 px-3">LT Bình quân</th>
+                                      <th className="py-2.5 px-3">Thưởng</th>
+                                      <th className="py-2.5 px-3 text-right">Tổng hợp (/110)</th>
+                                    </tr>
+                                  </thead>
+                                  <tbody className="divide-y divide-slate-800/60">
+                                    {grp.classes.map((cls) => {
+                                      const dispRank =
+                                        publicClassScopeView === 'by_grade'
+                                          ? cls.gradeRank
+                                          : publicClassScopeView === 'by_campus'
+                                          ? cls.campusRank
+                                          : cls.schoolRank ?? cls.rank;
+                                      return (
+                                        <tr key={cls.classId} className="hover:bg-slate-800/40 transition-colors">
+                                          <td className="py-3 px-3 font-black">
+                                            {cls.isEligible ? (
+                                              <div className="flex items-center gap-1.5 flex-wrap">
+                                                <span className="text-amber-300">#{dispRank}</span>
+                                                {cls.awardTitle && officialScope === publicClassScopeView && (
+                                                  <span className="px-2 py-0.5 rounded-full text-[10px] bg-amber-500/20 text-amber-300 border border-amber-500/30">
+                                                    {cls.awardTitle}
+                                                  </span>
+                                                )}
+                                              </div>
+                                            ) : (
+                                              <span className="text-[11px] text-rose-400">Không đủ ĐK</span>
+                                            )}
+                                          </td>
+                                          <td className="py-3 px-3 font-bold text-white">
+                                            Lớp {cls.className}{' '}
+                                            <span className="text-[10px] font-normal text-slate-400">
+                                              ({cls.campus || 'Điểm chính'})
+                                            </span>
+                                          </td>
+                                          <td className="py-3 px-3 text-slate-300">
+                                            {cls.validParticipantCount}/{cls.fixedStudentCount} ({cls.participationRate.toFixed(1)}%)
+                                          </td>
+                                          <td className="py-3 px-3 font-bold text-indigo-300">
+                                            {cls.theoreticalAverageScore.toFixed(2)}
+                                          </td>
+                                          <td className="py-3 px-3 text-emerald-400 font-bold">
+                                            +{cls.participationBonus}
+                                          </td>
+                                          <td className="py-3 px-3 text-right font-black text-amber-400">
+                                            {cls.compositeScore.toFixed(2)} đ
+                                          </td>
+                                        </tr>
+                                      );
+                                    })}
+                                  </tbody>
+                                </table>
+                              </div>
+                            </div>
                           ))}
-                        </tbody>
-                      </table>
-                    </div>
-                  </div>
-                )}
+                        </div>
+                      </div>
+                    );
+                  })()}
               </div>
             )}
           </div>
