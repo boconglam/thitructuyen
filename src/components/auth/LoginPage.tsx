@@ -298,10 +298,8 @@ export const LoginPage: React.FC = () => {
                   Ứng dụng độc lập
                 </span>
               </div>
-              <span className="text-xs text-slate-400 font-mono flex items-center gap-2">
-                <span>thitructuyen.tdc3htp.com</span>
-                <span className="hidden sm:inline">•</span>
-                <span className="hidden sm:inline text-indigo-400 font-sans font-semibold">
+              <span className="text-xs text-slate-400 flex items-center gap-2">
+                <span className="text-indigo-400 font-semibold">
                   {currentAcademicYear.name}
                 </span>
               </span>
@@ -409,8 +407,8 @@ export const LoginPage: React.FC = () => {
             <h1 className="text-2xl sm:text-4xl font-black tracking-tight text-white uppercase">
               CỔNG THI TRỰC TUYẾN
             </h1>
-            <p className="text-xs sm:text-sm text-slate-400 font-mono mt-1">
-              thitructuyen.tdc3htp.com • Ứng dụng độc lập • Bảo mật phòng thi toàn diện
+            <p className="text-xs sm:text-sm text-slate-400 mt-1">
+              Ứng dụng độc lập • Bảo mật phòng thi toàn diện
             </p>
           </div>
 
@@ -1164,8 +1162,8 @@ export const LoginPage: React.FC = () => {
                     <p className="font-bold text-indigo-300 mt-1">Firebase Firestore</p>
                   </div>
                   <div className="p-3.5 rounded-2xl bg-slate-950/60 border border-slate-800">
-                    <span className="text-slate-400">Tên miền hệ thống:</span>
-                    <p className="font-mono font-bold text-emerald-400 mt-1">thitructuyen.tdc3htp.com</p>
+                    <span className="text-slate-400">Bảo mật xác thực:</span>
+                    <p className="font-bold text-emerald-400 mt-1">Xác thực đa lớp</p>
                   </div>
                 </div>
               </div>
@@ -1443,7 +1441,7 @@ export const LoginPage: React.FC = () => {
       <footer className="border-t border-slate-800/80 bg-slate-950 py-6 text-xs text-slate-500 mt-12">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 flex flex-col sm:flex-row items-center justify-between gap-3">
           <div>
-            © 2026 <strong>CỔNG THI TRỰC TUYẾN TDC3HTP</strong> • Tên miền: <span className="font-mono text-slate-400">thitructuyen.tdc3htp.com</span>
+            © 2026 <strong>CỔNG THI TRỰC TUYẾN TDC3HTP</strong>
           </div>
           <div className="flex items-center gap-4">
             <span className="flex items-center gap-1.5 text-emerald-500">
@@ -1805,7 +1803,7 @@ export const LoginPage: React.FC = () => {
                 <QrCode className="w-8 h-8 text-slate-400" />
                 <div>
                   <div>Mã xác thực: TDC-E-{searchedStudent.studentCode}</div>
-                  <div>Tra cứu: thitructuyen.tdc3htp.com</div>
+                  <div>Hệ thống khảo thí trực tuyến TDC3HTP</div>
                 </div>
               </div>
               <div className="text-right">

@@ -83,8 +83,8 @@ const MainAppContent: React.FC = () => {
             <h2 className="text-2xl sm:text-3xl font-black tracking-tight text-white">
               CỔNG THI TRỰC TUYẾN
             </h2>
-            <p className="text-xs sm:text-sm text-slate-400 font-mono mt-1">
-              thitructuyen.tdc3htp.com • Ứng dụng độc lập • Giám sát AI đa tầng
+            <p className="text-xs sm:text-sm text-slate-400 mt-1">
+              Ứng dụng độc lập • Giám sát AI đa tầng
             </p>
           </div>
 

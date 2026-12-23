@@ -66,10 +66,8 @@ export const Header: React.FC = () => {
                     Ứng dụng độc lập
                   </span>
                 </div>
-                <div className="text-xs text-slate-400 font-mono flex items-center gap-2">
-                  <span>thitructuyen.tdc3htp.com</span>
-                  <span>•</span>
-                  <span className="text-indigo-600 font-sans font-semibold flex items-center gap-1">
+                <div className="text-xs text-slate-400 flex items-center gap-2">
+                  <span className="text-indigo-600 font-semibold flex items-center gap-1">
                     <Calendar className="w-3 h-3 text-indigo-500" />
                     {currentAcademicYear.name}
                   </span>
