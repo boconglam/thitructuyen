@@ -14,6 +14,8 @@ export interface UserPermissions {
   canBackupRestore: boolean;
 }
 
+export type TeacherApprovalStatus = 'approved' | 'pending_approval' | 'rejected';
+
 export interface User {
   id: string;
   username: string;
@@ -23,6 +25,15 @@ export interface User {
   role: UserRole;
   isSuperAdmin?: boolean;
   status: 'active' | 'locked';
+  emailVerified?: boolean;
+  verifiedAt?: string;
+  approvalStatus?: TeacherApprovalStatus;
+  approvedBy?: string;
+  approvedAt?: string;
+  registrationSource?: 'system_seed' | 'admin_created' | 'self_registered';
+  subject?: string;
+  homeroomClassName?: string;
+  firebaseUid?: string;
   avatar?: string;
   createdAt: string;
   lastLogin?: string;

@@ -5,18 +5,64 @@
       "description": "Tài khoản người dùng và phân quyền hệ thống",
       "type": "object",
       "properties": {
-        "id": { "type": "string" },
-        "username": { "type": "string" },
-        "fullName": { "type": "string" },
-        "email": { "type": "string" },
-        "phone": { "type": "string" },
+        "id": { "type": "string", "maxLength": 128 },
+        "username": { "type": "string", "maxLength": 128 },
+        "fullName": { "type": "string", "maxLength": 160 },
+        "email": { "type": "string", "maxLength": 160 },
+        "phone": { "type": "string", "maxLength": 32 },
         "role": { "type": "string", "enum": ["super_admin", "admin", "teacher", "student", "proctor"] },
         "isSuperAdmin": { "type": "boolean" },
         "status": { "type": "string", "enum": ["active", "locked"] },
-        "createdAt": { "type": "string" },
-        "lastLogin": { "type": "string" }
+        "emailVerified": { "type": "boolean" },
+        "verifiedAt": { "type": "string", "maxLength": 64 },
+        "approvalStatus": { "type": "string", "enum": ["approved", "pending_approval", "rejected"] },
+        "approvedBy": { "type": "string", "maxLength": 160 },
+        "approvedAt": { "type": "string", "maxLength": 64 },
+        "registrationSource": { "type": "string", "enum": ["system_seed", "admin_created", "self_registered"] },
+        "subject": { "type": "string", "maxLength": 100 },
+        "homeroomClassName": { "type": "string", "maxLength": 64 },
+        "firebaseUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "maxLength": 64 },
+        "lastLogin": { "type": "string", "maxLength": 64 }
       },
       "required": ["id", "username", "fullName", "email", "role", "status"]
+    },
+    "EmailAccount": {
+      "title": "EmailAccount",
+      "description": "Bản ghi định danh & trạng thái phê duyệt/xác thực theo Email (khóa tài liệu là email viết thường)",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "maxLength": 128 },
+        "email": { "type": "string", "maxLength": 160 },
+        "fullName": { "type": "string", "maxLength": 160 },
+        "phone": { "type": "string", "maxLength": 32 },
+        "subject": { "type": "string", "maxLength": 100 },
+        "homeroomClassName": { "type": "string", "maxLength": 64 },
+        "role": { "type": "string", "enum": ["super_admin", "admin", "teacher", "student", "proctor"] },
+        "status": { "type": "string", "enum": ["active", "locked"] },
+        "approvalStatus": { "type": "string", "enum": ["approved", "pending_approval", "rejected"] },
+        "emailVerified": { "type": "boolean" },
+        "registrationSource": { "type": "string", "enum": ["system_seed", "admin_created", "self_registered"] },
+        "firebaseUid": { "type": "string", "maxLength": 128 },
+        "approvedBy": { "type": "string", "maxLength": 160 },
+        "approvedAt": { "type": "string", "maxLength": 64 },
+        "verifiedAt": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "maxLength": 64 },
+        "lastLogin": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["userId", "email", "fullName", "role", "status", "approvalStatus", "emailVerified"]
+    },
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Danh sách UID quản trị viên được xác thực",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "email": { "type": "string", "maxLength": 160 },
+        "role": { "type": "string", "enum": ["super_admin", "admin"] },
+        "grantedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["uid", "email", "role"]
     },
     "AcademicYear": {
       "title": "AcademicYear",
@@ -162,6 +208,14 @@
     }
   },
   "firestore": {
+    "/admins/{uid}": {
+      "schema": { "$ref": "#/entities/AdminRecord" },
+      "description": "Danh sách quản trị viên đã xác thực UID"
+    },
+    "/emailAccounts/{emailKey}": {
+      "schema": { "$ref": "#/entities/EmailAccount" },
+      "description": "Hồ sơ đăng ký, phê duyệt giáo viên và xác thực email"
+    },
     "/users/{userId}": {
       "schema": { "$ref": "#/entities/User" },
       "description": "Danh sách tài khoản người dùng"

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useApp } from '../../context/AppContext';
 import { User, UserRole, UserPermissions } from '../../types';
 import {
@@ -9,13 +9,17 @@ import {
   Unlock,
   Trash2,
   Edit2,
-  CheckCircle,
+  CheckCircle2,
   Search,
   Filter,
   CheckSquare,
-  Square,
   AlertTriangle,
   X,
+  MailCheck,
+  Clock,
+  RefreshCw,
+  UserCheck,
+  UserX,
 } from 'lucide-react';
 
 export const AccountManagement: React.FC = () => {
@@ -27,6 +31,10 @@ export const AccountManagement: React.FC = () => {
     bulkDeleteUsers,
     toggleUserStatus,
     updateUserPermissions,
+    approveTeacherAccount,
+    rejectTeacherAccount,
+    refreshEmailAccountsFromCloud,
+    currentUser,
   } = useApp();
 
   const [searchTerm, setSearchTerm] = useState('');
@@ -36,6 +44,14 @@ export const AccountManagement: React.FC = () => {
   const [selectedUserForPerms, setSelectedUserForPerms] = useState<User | null>(null);
   const [selectedUserIds, setSelectedUserIds] = useState<string[]>([]);
   const [formError, setFormError] = useState('');
+  const [statusNotice, setStatusNotice] = useState<string | null>(null);
+  const [confirmBulkDelete, setConfirmBulkDelete] = useState(false);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [isRefreshingCloud, setIsRefreshingCloud] = useState(false);
+
+  useEffect(() => {
+    void refreshEmailAccountsFromCloud();
+  }, []);
 
   // New user form state
   const [newUser, setNewUser] = useState({
@@ -56,12 +72,21 @@ export const AccountManagement: React.FC = () => {
     status: 'active' as 'active' | 'locked',
   });
 
+  const pendingTeacherUsers = users.filter((u) => u.approvalStatus === 'pending_approval');
+
   const filteredUsers = users.filter((u) => {
     const matchesSearch =
       u.fullName.toLowerCase().includes(searchTerm.toLowerCase()) ||
       u.username.toLowerCase().includes(searchTerm.toLowerCase()) ||
       u.email.toLowerCase().includes(searchTerm.toLowerCase());
-    const matchesRole = roleFilter === 'all' || u.role === roleFilter;
+    const matchesRole =
+      roleFilter === 'all'
+        ? true
+        : roleFilter === 'pending_approval'
+        ? u.approvalStatus === 'pending_approval'
+        : roleFilter === 'unverified_email'
+        ? (u.role === 'teacher' || u.role === 'admin') && !u.emailVerified
+        : u.role === roleFilter;
     return matchesSearch && matchesRole;
   });
 
@@ -89,16 +114,20 @@ export const AccountManagement: React.FC = () => {
     }
   };
 
-  const handleBulkDelete = () => {
+  const handleConfirmBulkDelete = () => {
     if (selectedUserIds.length === 0) return;
-    if (
-      confirm(
-        `CẢNH BÁO: Bạn có chắc chắn muốn xóa vĩnh viễn ${selectedUserIds.length} tài khoản đã chọn khỏi hệ thống?`
-      )
-    ) {
-      bulkDeleteUsers(selectedUserIds);
-      setSelectedUserIds([]);
-    }
+    const count = selectedUserIds.length;
+    bulkDeleteUsers(selectedUserIds);
+    setSelectedUserIds([]);
+    setConfirmBulkDelete(false);
+    setStatusNotice(`Đã xóa vĩnh viễn ${count} tài khoản đã chọn.`);
+  };
+
+  const handleSyncCloudRequests = async () => {
+    setIsRefreshingCloud(true);
+    await refreshEmailAccountsFromCloud();
+    setIsRefreshingCloud(false);
+    setStatusNotice('Đã đồng bộ danh sách đăng ký & trạng thái xác thực Email từ Firebase.');
   };
 
   const handleOpenEdit = (user: User) => {
@@ -143,7 +172,18 @@ export const AccountManagement: React.FC = () => {
       return;
     }
 
+    const cleanEmail = newUser.email.trim().toLowerCase();
+    if (!cleanEmail.includes('@')) {
+      setFormError('Vui lòng nhập địa chỉ Email hợp lệ.');
+      return;
+    }
+    if (users.some((u) => u.email.toLowerCase() === cleanEmail)) {
+      setFormError(`Email ${cleanEmail} đã tồn tại trong danh sách tài khoản.`);
+      return;
+    }
+
     const isAdminLevel = newUser.role === 'super_admin' || newUser.role === 'admin';
+    const requiresEmailVerify = newUser.role === 'teacher' || newUser.role === 'admin';
     const defaultPerms: UserPermissions = {
       canManageUsers: isAdminLevel,
       canManageAcademicYears: isAdminLevel,
@@ -161,14 +201,22 @@ export const AccountManagement: React.FC = () => {
     addUser({
       username: newUser.username.trim(),
       fullName: newUser.fullName.trim(),
-      email: newUser.email.trim(),
+      email: cleanEmail,
       phone: newUser.phone.trim(),
       role: newUser.role,
       isSuperAdmin: newUser.role === 'super_admin',
       status: 'active',
+      approvalStatus: 'approved',
+      registrationSource: 'admin_created',
+      emailVerified: !requiresEmailVerify,
       permissions: defaultPerms,
     });
 
+    setStatusNotice(
+      requiresEmailVerify
+        ? `Đã cấp trước tài khoản cho ${cleanEmail}. Giáo viên/Quản trị viên này cần xác thực Google Email khi đăng nhập lần đầu.`
+        : `Đã tạo tài khoản @${newUser.username.trim()} thành công.`
+    );
     setIsCreateOpen(false);
     setNewUser({ username: '', fullName: '', email: '', phone: '', role: 'teacher' });
   };
@@ -202,14 +250,121 @@ export const AccountManagement: React.FC = () => {
           </p>
         </div>
 
-        <button
-          onClick={() => setIsCreateOpen(true)}
-          className="flex items-center gap-2 bg-indigo-600 hover:bg-indigo-700 text-white px-4 py-2.5 rounded-lg text-sm font-semibold transition-all shadow-xs cursor-pointer"
-        >
-          <UserPlus className="w-4 h-4" />
-          Thêm tài khoản mới
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={handleSyncCloudRequests}
+            disabled={isRefreshingCloud}
+            className="flex items-center gap-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 px-3.5 py-2.5 rounded-lg text-sm font-semibold transition-all cursor-pointer"
+          >
+            <RefreshCw className={`w-4 h-4 ${isRefreshingCloud ? 'animate-spin' : ''}`} />
+            <span>Tải yêu cầu từ Firebase</span>
+          </button>
+
+          <button
+            onClick={() => {
+              setFormError('');
+              setIsCreateOpen(true);
+            }}
+            className="flex items-center gap-2 bg-indigo-600 hover:bg-indigo-700 text-white px-4 py-2.5 rounded-lg text-sm font-semibold transition-all shadow-xs cursor-pointer"
+          >
+            <UserPlus className="w-4 h-4" />
+            Cấp tài khoản trước
+          </button>
+        </div>
       </div>
+
+      {/* Inline Status Notice */}
+      {statusNotice && (
+        <div className="flex items-center justify-between gap-3 px-4 py-3 rounded-xl bg-emerald-50 border border-emerald-200 text-xs font-semibold text-emerald-800">
+          <div className="flex items-center gap-2">
+            <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+            <span>{statusNotice}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setStatusNotice(null)}
+            className="p-1 rounded-lg hover:bg-emerald-100 cursor-pointer"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
+
+      {/* Pending Teacher Approval Queue */}
+      {pendingTeacherUsers.length > 0 && (
+        <div className="bg-amber-50 border-2 border-amber-300 rounded-2xl p-5 shadow-xs space-y-3">
+          <div className="flex items-center justify-between flex-wrap gap-2">
+            <div className="flex items-center gap-2">
+              <Clock className="w-5 h-5 text-amber-600" />
+              <h3 className="text-sm font-extrabold text-amber-950">
+                Yêu Cầu Đăng Ký Giáo Viên Chờ Chấp Thuận ({pendingTeacherUsers.length})
+              </h3>
+            </div>
+            <span className="text-[11px] font-semibold text-amber-800">
+              Email đã được xác minh qua Google Auth • Cần Admin / Super Admin duyệt kích hoạt
+            </span>
+          </div>
+
+          <div className="space-y-2">
+            {pendingTeacherUsers.map((pending) => (
+              <div
+                key={pending.id}
+                className="bg-white rounded-xl border border-amber-200 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+              >
+                <div className="space-y-0.5">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-bold text-sm text-slate-900">{pending.fullName}</span>
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                      <MailCheck className="w-3 h-3" />
+                      Đã xác thực Google Email
+                    </span>
+                    {pending.subject && (
+                      <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200">
+                        Môn: {pending.subject}
+                      </span>
+                    )}
+                    {pending.homeroomClassName && (
+                      <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-sky-50 text-sky-700 border border-sky-200">
+                        GVCN: {pending.homeroomClassName}
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-xs text-slate-600">
+                    Email: <strong className="font-mono text-indigo-700">{pending.email}</strong>
+                    {pending.phone ? ` • SĐT: ${pending.phone}` : ''} • Gửi lúc: {pending.verifiedAt || pending.createdAt}
+                  </p>
+                </div>
+
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await approveTeacherAccount(pending.id);
+                      setStatusNotice(`Đã chấp thuận & kích hoạt tài khoản Giáo viên ${pending.fullName} (${pending.email}).`);
+                    }}
+                    className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-xs cursor-pointer"
+                  >
+                    <UserCheck className="w-3.5 h-3.5" />
+                    <span>Chấp thuận</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await rejectTeacherAccount(pending.id);
+                      setStatusNotice(`Đã từ chối yêu cầu đăng ký Giáo viên của ${pending.email}.`);
+                    }}
+                    className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-bold border border-rose-200 cursor-pointer"
+                  >
+                    <UserX className="w-3.5 h-3.5" />
+                    <span>Từ chối</span>
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* Filter and Search */}
       <div className="flex flex-col sm:flex-row gap-3">
@@ -232,6 +387,8 @@ export const AccountManagement: React.FC = () => {
             className="text-sm bg-white border border-slate-200 rounded-lg px-3 py-2 text-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500"
           >
             <option value="all">Tất cả vai trò</option>
+            <option value="pending_approval">⏳ Chờ duyệt ({pendingTeacherUsers.length})</option>
+            <option value="unverified_email">⚠️ Chưa xác thực Email</option>
             <option value="super_admin">Super Admin (Tối cao)</option>
             <option value="admin">Quản trị viên (Admin)</option>
             <option value="teacher">Giáo viên</option>
@@ -251,18 +408,38 @@ export const AccountManagement: React.FC = () => {
 
           <div className="flex items-center gap-2">
             <button
-              onClick={() => setSelectedUserIds([])}
+              onClick={() => {
+                setSelectedUserIds([]);
+                setConfirmBulkDelete(false);
+              }}
               className="px-3 py-1.5 rounded-lg text-xs font-semibold text-slate-600 hover:bg-white border border-slate-200 transition-colors cursor-pointer"
             >
               Hủy chọn
             </button>
-            <button
-              onClick={handleBulkDelete}
-              className="flex items-center gap-1.5 px-4 py-1.5 rounded-lg text-xs font-bold text-white bg-rose-600 hover:bg-rose-700 shadow-xs transition-colors cursor-pointer"
-            >
-              <Trash2 className="w-3.5 h-3.5" />
-              Xóa {selectedUserIds.length} tài khoản đã chọn
-            </button>
+            {confirmBulkDelete ? (
+              <div className="flex items-center gap-1.5">
+                <button
+                  onClick={handleConfirmBulkDelete}
+                  className="px-3.5 py-1.5 rounded-lg text-xs font-bold text-white bg-rose-600 hover:bg-rose-700 cursor-pointer"
+                >
+                  Xác nhận xóa {selectedUserIds.length} tài khoản
+                </button>
+                <button
+                  onClick={() => setConfirmBulkDelete(false)}
+                  className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-white border border-slate-200 text-slate-700 cursor-pointer"
+                >
+                  Hủy
+                </button>
+              </div>
+            ) : (
+              <button
+                onClick={() => setConfirmBulkDelete(true)}
+                className="flex items-center gap-1.5 px-4 py-1.5 rounded-lg text-xs font-bold text-white bg-rose-600 hover:bg-rose-700 shadow-xs transition-colors cursor-pointer"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                Xóa {selectedUserIds.length} tài khoản đã chọn
+              </button>
+            )}
           </div>
         </div>
       )}
@@ -328,12 +505,36 @@ export const AccountManagement: React.FC = () => {
                       </div>
                     </td>
                     <td className="py-3.5 px-4">
-                      <div className="text-slate-700">{u.email}</div>
-                      <div className="text-xs text-slate-400">{u.phone || 'Chưa cập nhật'}</div>
+                      <div className="text-slate-700 font-medium">{u.email}</div>
+                      <div className="flex flex-wrap items-center gap-1.5 mt-1">
+                        {(u.role === 'super_admin' || u.role === 'admin' || u.role === 'teacher') && (
+                          u.emailVerified ? (
+                            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                              <MailCheck className="w-3 h-3" />
+                              Email đã xác thực
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-200">
+                              <Clock className="w-3 h-3" />
+                              Chờ xác thực Email
+                            </span>
+                          )
+                        )}
+                        <span className="text-[11px] text-slate-400">{u.phone || ''}</span>
+                      </div>
                     </td>
                     <td className="py-3.5 px-4">{roleBadge(u.role)}</td>
                     <td className="py-3.5 px-4">
-                      {u.status === 'active' ? (
+                      {u.approvalStatus === 'pending_approval' ? (
+                        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-bold bg-amber-50 text-amber-800 border border-amber-300">
+                          <Clock className="w-3 h-3" />
+                          Chờ duyệt
+                        </span>
+                      ) : u.approvalStatus === 'rejected' ? (
+                        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-bold bg-rose-50 text-rose-700 border border-rose-200">
+                          Đã từ chối
+                        </span>
+                      ) : u.status === 'active' ? (
                         <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-medium bg-emerald-50 text-emerald-700 border border-emerald-200">
                           <span className="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
                           Đang hoạt động
@@ -348,14 +549,29 @@ export const AccountManagement: React.FC = () => {
                     <td className="py-3.5 px-4 text-xs text-slate-500">{u.lastLogin || 'Chưa đăng nhập'}</td>
                     <td className="py-3.5 px-4 text-right">
                       <div className="inline-flex items-center gap-1.5">
+                        {u.approvalStatus === 'pending_approval' && (
+                          <button
+                            type="button"
+                            title="Chấp thuận tài khoản Giáo viên"
+                            onClick={async () => {
+                              await approveTeacherAccount(u.id);
+                              setStatusNotice(`Đã chấp thuận Giáo viên ${u.fullName} (${u.email}).`);
+                            }}
+                            className="px-2 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold cursor-pointer"
+                          >
+                            Duyệt
+                          </button>
+                        )}
                         {/* Edit Account button */}
-                        <button
-                          title="Chỉnh sửa tài khoản"
-                          onClick={() => handleOpenEdit(u)}
-                          className="p-1.5 rounded-lg text-slate-600 hover:text-indigo-600 hover:bg-indigo-50 transition-colors cursor-pointer"
-                        >
-                          <Edit2 className="w-4 h-4" />
-                        </button>
+                        {(!isPrimaryAdmin || currentUser?.role === 'super_admin') && (
+                          <button
+                            title="Chỉnh sửa tài khoản"
+                            onClick={() => handleOpenEdit(u)}
+                            className="p-1.5 rounded-lg text-slate-600 hover:text-indigo-600 hover:bg-indigo-50 transition-colors cursor-pointer"
+                          >
+                            <Edit2 className="w-4 h-4" />
+                          </button>
+                        )}
                         {/* Permissions button */}
                         <button
                           title="Phân quyền chi tiết"
@@ -365,30 +581,51 @@ export const AccountManagement: React.FC = () => {
                           <Key className="w-4 h-4" />
                         </button>
                         {/* Lock/Unlock */}
-                        <button
-                          title={u.status === 'active' ? 'Khóa tài khoản' : 'Mở khóa tài khoản'}
-                          onClick={() => toggleUserStatus(u.id)}
-                          className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
-                            u.status === 'active'
-                              ? 'text-slate-600 hover:text-amber-600 hover:bg-amber-50'
-                              : 'text-amber-600 hover:text-emerald-600 hover:bg-emerald-50'
-                          }`}
-                        >
-                          {u.status === 'active' ? <Lock className="w-4 h-4" /> : <Unlock className="w-4 h-4" />}
-                        </button>
-                        {/* Delete Single Account */}
                         {!isPrimaryAdmin && (
                           <button
-                            title="Xóa tài khoản"
-                            onClick={() => {
-                              if (confirm(`Bạn có chắc chắn muốn xóa tài khoản @${u.username}?`)) {
-                                deleteUser(u.id);
-                              }
-                            }}
-                            className="p-1.5 rounded-lg text-slate-600 hover:text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer"
+                            title={u.status === 'active' ? 'Khóa tài khoản' : 'Mở khóa tài khoản'}
+                            onClick={() => toggleUserStatus(u.id)}
+                            className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
+                              u.status === 'active'
+                                ? 'text-slate-600 hover:text-amber-600 hover:bg-amber-50'
+                                : 'text-amber-600 hover:text-emerald-600 hover:bg-emerald-50'
+                            }`}
                           >
-                            <Trash2 className="w-4 h-4" />
+                            {u.status === 'active' ? <Lock className="w-4 h-4" /> : <Unlock className="w-4 h-4" />}
                           </button>
+                        )}
+                        {/* Delete Single Account */}
+                        {!isPrimaryAdmin && (
+                          confirmDeleteId === u.id ? (
+                            <div className="inline-flex items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  deleteUser(u.id);
+                                  setConfirmDeleteId(null);
+                                  setStatusNotice(`Đã xóa tài khoản ${u.email}.`);
+                                }}
+                                className="px-2 py-1 rounded bg-rose-600 text-white text-[10px] font-bold cursor-pointer"
+                              >
+                                Xóa
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteId(null)}
+                                className="px-2 py-1 rounded bg-slate-200 text-slate-700 text-[10px] font-bold cursor-pointer"
+                              >
+                                Hủy
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              title="Xóa tài khoản"
+                              onClick={() => setConfirmDeleteId(u.id)}
+                              className="p-1.5 rounded-lg text-slate-600 hover:text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          )
                         )}
                       </div>
                     </td>
@@ -617,6 +854,12 @@ export const AccountManagement: React.FC = () => {
                   <option value="admin">Quản trị viên (Admin)</option>
                 </select>
               </div>
+
+              {(newUser.role === 'teacher' || newUser.role === 'admin') && (
+                <div className="p-3 rounded-xl bg-indigo-50 border border-indigo-200 text-xs text-indigo-800">
+                  <strong>Quy tắc bảo mật Email:</strong> Tài khoản được cấp trước sẽ mang trạng thái <em>Đã duyệt</em>, nhưng người dùng bắt buộc phải đăng nhập đúng địa chỉ Email Google này để xác thực chính chủ.
+                </div>
+              )}
 
               <div className="flex items-center justify-end gap-3 pt-3 border-t border-slate-100">
                 <button

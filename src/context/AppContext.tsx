@@ -38,8 +38,23 @@ import {
   initialPublishedRankings,
 } from '../data/initialData';
 import { calculateContestRankings } from '../utils/rankingEngine';
-import { uploadStateToFirebase } from '../firebase/firestoreService';
-import { testFirestoreConnection } from '../firebase/firebase';
+import {
+  uploadStateToFirebase,
+  syncSuperAdminDoc,
+  fetchEmailAccountFromFirestore,
+  fetchAllEmailAccountsFromFirestore,
+  submitSelfTeacherRegistrationInFirestore,
+  markPrecreatedEmailVerifiedInFirestore,
+  upsertUserAndEmailAccountInFirestore,
+  deleteUserAndEmailAccountInFirestore,
+  buildDefaultPermissions,
+} from '../firebase/firestoreService';
+import {
+  auth,
+  testFirestoreConnection,
+  signInWithGoogleVerifiedEmail,
+  signOutFirebase,
+} from '../firebase/firebase';
 
 export const SUPER_ADMIN_EMAIL = 'boconglam@gmail.com';
 
@@ -52,6 +67,24 @@ export function checkIsSuperAdmin(user: User | null | undefined): boolean {
   );
 }
 
+export interface GoogleLoginResult {
+  success: boolean;
+  message: string;
+  user?: User;
+  needsTeacherRegistration?: boolean;
+  verifiedEmail?: string;
+  verifiedName?: string;
+  verifiedUid?: string;
+}
+
+export interface TeacherRegistrationPayload {
+  fullName: string;
+  phone?: string;
+  subject: string;
+  homeroomClassName?: string;
+  teacherCode?: string;
+}
+
 interface AppContextType {
   // Current session & role
   currentUser: User | null;
@@ -61,7 +94,20 @@ interface AppContextType {
   isLoggedIn: boolean;
   setCurrentRole: (role: UserRole) => void;
   switchUser: (userId: string) => void;
-  login: (username: string, password?: string) => { success: boolean; message: string; user?: User };
+  login: (
+    username: string,
+    password?: string
+  ) => { success: boolean; message: string; user?: User; requiresGoogleAuth?: boolean };
+  loginWithGoogleEmail: (options?: {
+    requireSuperAdmin?: boolean;
+    loginHint?: string;
+  }) => Promise<GoogleLoginResult>;
+  registerTeacherWithEmail: (
+    payload: TeacherRegistrationPayload
+  ) => Promise<{ success: boolean; message: string; user?: User }>;
+  approveTeacherAccount: (userId: string) => Promise<void>;
+  rejectTeacherAccount: (userId: string) => Promise<void>;
+  refreshEmailAccountsFromCloud: () => Promise<void>;
   loginAsRole: (role: UserRole) => void;
   logout: () => void;
 
@@ -199,8 +245,20 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
               email: SUPER_ADMIN_EMAIL,
               role: 'super_admin' as UserRole,
               isSuperAdmin: true,
+              emailVerified: true,
+              approvalStatus: 'approved',
+              registrationSource: u.registrationSource || 'system_seed',
             }
-          : u
+          : {
+              ...u,
+              approvalStatus: u.approvalStatus || 'approved',
+              emailVerified:
+                typeof u.emailVerified === 'boolean'
+                  ? u.emailVerified
+                  : u.role === 'teacher' || u.role === 'admin'
+                  ? false
+                  : true,
+            }
       );
     } catch {
       return initialUsers;
@@ -290,7 +348,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   // Initial connection check on mount
   useEffect(() => {
     testFirestoreConnection().then((connected) => {
-      setFirebaseStatus(connected ? 'connected' : 'connected');
+      setFirebaseStatus(connected ? 'connected' : 'disconnected');
     });
   }, []);
 
@@ -427,6 +485,39 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     }
   };
 
+  const mergeRemoteEmailAccounts = (remoteUsers: User[]) => {
+    if (!remoteUsers || remoteUsers.length === 0) return;
+    setUsers((prev) => {
+      const merged = [...prev];
+      remoteUsers.forEach((remote) => {
+        const remoteEmail = remote.email.toLowerCase();
+        const idx = merged.findIndex(
+          (u) => u.email.toLowerCase() === remoteEmail || u.id === remote.id
+        );
+        if (idx === -1) {
+          merged.unshift(remote);
+        } else {
+          merged[idx] = {
+            ...merged[idx],
+            ...remote,
+            permissions: merged[idx].permissions || remote.permissions,
+          };
+        }
+      });
+      return merged;
+    });
+  };
+
+  const refreshEmailAccountsFromCloud = async () => {
+    if (!auth.currentUser) return;
+    try {
+      const remoteAccounts = await fetchAllEmailAccountsFromFirestore();
+      mergeRemoteEmailAccounts(remoteAccounts);
+    } catch {
+      // Non-admin or offline fallback handled gracefully
+    }
+  };
+
   const login = (username: string, _password?: string) => {
     const clean = username.trim().toLowerCase();
     let user = users.find(
@@ -442,7 +533,21 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     }
 
     if (!user) {
-      return { success: false, message: 'Tên đăng nhập hoặc email không tồn tại trong hệ thống!' };
+      return { success: false, message: 'Tên đăng nhập hoặc mã học sinh không tồn tại trong hệ thống!' };
+    }
+
+    // Super Admin, Admin, and Teachers authenticate via verified Google Email
+    if (
+      user.role === 'super_admin' ||
+      user.role === 'admin' ||
+      user.role === 'teacher' ||
+      user.email.toLowerCase() === SUPER_ADMIN_EMAIL
+    ) {
+      return {
+        success: false,
+        requiresGoogleAuth: true,
+        message: 'Tài khoản này sử dụng xác thực Google Email.',
+      };
     }
 
     if (user.status === 'locked') {
@@ -457,11 +562,406 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     setUsers((prev) => prev.map((u) => (u.id === user!.id ? updatedUser : u)));
     setCurrentUser(updatedUser);
     setCurrentRole(updatedUser.role);
-    setAuthenticatedSuperAdmin(checkIsSuperAdmin(updatedUser) ? updatedUser : null);
+    setAuthenticatedSuperAdmin(null);
     setIsLoggedIn(true);
 
     logAction('LOGIN', 'USER', `Đăng nhập thành công với vai trò: ${updatedUser.role.toUpperCase()} (${updatedUser.fullName})`);
     return { success: true, message: `Chào mừng ${updatedUser.fullName} đã đăng nhập thành công!`, user: updatedUser };
+  };
+
+  const loginWithGoogleEmail = async (options?: {
+    requireSuperAdmin?: boolean;
+    loginHint?: string;
+  }): Promise<GoogleLoginResult> => {
+    try {
+      const fbAccount = await signInWithGoogleVerifiedEmail(
+        options?.requireSuperAdmin ? SUPER_ADMIN_EMAIL : options?.loginHint
+      );
+      const cleanEmail = fbAccount.email.toLowerCase();
+      const nowStr = new Date().toISOString().replace('T', ' ').substring(0, 16);
+
+      if (options?.requireSuperAdmin && cleanEmail !== SUPER_ADMIN_EMAIL) {
+        await signOutFirebase();
+        logAction(
+          'SECURITY_VIOLATION',
+          'USER',
+          `Từ chối đăng nhập Super Admin trái phép từ email: ${cleanEmail}`,
+          'DANGER'
+        );
+        return {
+          success: false,
+          message: `Truy cập bị từ chối! Chỉ email ${SUPER_ADMIN_EMAIL} mới được phép đăng nhập Super Admin (bạn đang chọn ${cleanEmail}).`,
+        };
+      }
+
+      // 1. Super Admin verified login (boconglam@gmail.com)
+      if (cleanEmail === SUPER_ADMIN_EMAIL) {
+        try {
+          await syncSuperAdminDoc(fbAccount.uid, cleanEmail);
+          const remoteAccounts = await fetchAllEmailAccountsFromFirestore();
+          mergeRemoteEmailAccounts(remoteAccounts);
+        } catch (err) {
+          console.warn('Firestore Super Admin bootstrap sync notice:', err);
+        }
+
+        const existingSuper =
+          users.find(
+            (u) => u.email.toLowerCase() === SUPER_ADMIN_EMAIL || u.id === 'usr-admin-1'
+          ) || users[0];
+
+        const updatedSuper: User = {
+          ...existingSuper,
+          id: existingSuper?.id || 'usr-admin-1',
+          username: 'admin',
+          fullName:
+            existingSuper?.fullName === 'admin'
+              ? 'Super Admin'
+              : existingSuper?.fullName || fbAccount.displayName || 'Super Admin',
+          email: SUPER_ADMIN_EMAIL,
+          role: 'super_admin',
+          isSuperAdmin: true,
+          status: 'active',
+          approvalStatus: 'approved',
+          emailVerified: true,
+          verifiedAt: existingSuper?.verifiedAt || nowStr,
+          firebaseUid: fbAccount.uid,
+          lastLogin: nowStr,
+          permissions: buildDefaultPermissions('super_admin'),
+        };
+
+        setUsers((prev) =>
+          prev.map((u) => (u.id === updatedSuper.id ? updatedSuper : u))
+        );
+        setCurrentUser(updatedSuper);
+        setAuthenticatedSuperAdmin(updatedSuper);
+        setCurrentRole('super_admin');
+        setIsLoggedIn(true);
+
+        logAction(
+          'LOGIN',
+          'USER',
+          `Super Admin xác thực email chính chủ ${SUPER_ADMIN_EMAIL} thành công!`
+        );
+        return {
+          success: true,
+          message: `Xác thực thành công Super Admin (${SUPER_ADMIN_EMAIL})!`,
+          user: updatedSuper,
+        };
+      }
+
+      // 2. Look up user in Firestore emailAccounts and local state
+      let cloudAccount: User | null = null;
+      try {
+        cloudAccount = await fetchEmailAccountFromFirestore(cleanEmail);
+      } catch {
+        cloudAccount = null;
+      }
+
+      const localUser = users.find((u) => u.email.toLowerCase() === cleanEmail) || null;
+      const matchedUser = cloudAccount
+        ? {
+            ...localUser,
+            ...cloudAccount,
+            permissions: localUser?.permissions || cloudAccount.permissions,
+          }
+        : localUser;
+
+      if (!matchedUser) {
+        await signOutFirebase();
+        return {
+          success: false,
+          needsTeacherRegistration: true,
+          verifiedEmail: cleanEmail,
+          verifiedName: fbAccount.displayName,
+          verifiedUid: fbAccount.uid,
+          message: `Email ${cleanEmail} chưa được cấp tài khoản trong hệ thống. Nếu bạn là Giáo viên, hãy điền hồ sơ để gửi yêu cầu Admin / Super Admin chấp thuận.`,
+        };
+      }
+
+      if (matchedUser.approvalStatus === 'pending_approval') {
+        await signOutFirebase();
+        return {
+          success: false,
+          message: `Tài khoản Giáo viên (${cleanEmail}) đã xác thực email nhưng đang chờ Admin hoặc Super Admin chấp thuận.`,
+        };
+      }
+
+      if (matchedUser.approvalStatus === 'rejected') {
+        await signOutFirebase();
+        return {
+          success: false,
+          message: `Yêu cầu đăng ký tài khoản của email ${cleanEmail} đã bị từ chối. Vui lòng liên hệ Ban tổ chức.`,
+        };
+      }
+
+      if (matchedUser.status === 'locked') {
+        await signOutFirebase();
+        return {
+          success: false,
+          message: `Tài khoản ${cleanEmail} hiện đang bị khóa. Vui lòng liên hệ Super Admin / Quản trị viên.`,
+        };
+      }
+
+      const wasFirstVerification = !matchedUser.emailVerified;
+      const verifiedAtVal = matchedUser.verifiedAt || nowStr;
+
+      try {
+        await markPrecreatedEmailVerifiedInFirestore(
+          cleanEmail,
+          fbAccount.uid,
+          verifiedAtVal,
+          nowStr
+        );
+      } catch (err) {
+        console.warn('Could not update email verification in Firestore:', err);
+      }
+
+      const updatedUser: User = {
+        ...matchedUser,
+        emailVerified: true,
+        verifiedAt: verifiedAtVal,
+        firebaseUid: fbAccount.uid,
+        lastLogin: nowStr,
+      };
+
+      setUsers((prev) => {
+        const existsIdx = prev.findIndex(
+          (u) => u.id === updatedUser.id || u.email.toLowerCase() === cleanEmail
+        );
+        if (existsIdx === -1) return [updatedUser, ...prev];
+        return prev.map((u, idx) => (idx === existsIdx ? updatedUser : u));
+      });
+
+      if (updatedUser.role === 'admin') {
+        try {
+          const remoteAccounts = await fetchAllEmailAccountsFromFirestore();
+          mergeRemoteEmailAccounts(remoteAccounts);
+        } catch {
+          // Ignore if offline or rule limited
+        }
+      }
+
+      setCurrentUser(updatedUser);
+      setAuthenticatedSuperAdmin(null);
+      setCurrentRole(updatedUser.role);
+      setIsLoggedIn(true);
+
+      logAction(
+        'LOGIN',
+        'USER',
+        `${wasFirstVerification ? 'Xác thực Email lần đầu & ' : ''}Đăng nhập thành công (${updatedUser.role.toUpperCase()}): ${updatedUser.fullName} (${cleanEmail})`
+      );
+
+      return {
+        success: true,
+        message: wasFirstVerification
+          ? `Đã xác thực email ${cleanEmail} thành công và kích hoạt quyền truy cập cho ${updatedUser.fullName}!`
+          : `Chào mừng ${updatedUser.fullName} (${cleanEmail}) đăng nhập thành công!`,
+        user: updatedUser,
+      };
+    } catch (err: any) {
+      const errMsg =
+        err?.code === 'auth/popup-closed-by-user'
+          ? 'Bạn đã đóng cửa sổ xác thực Google Email trước khi hoàn tất.'
+          : err?.code === 'auth/popup-blocked'
+          ? 'Trình duyệt đang chặn cửa sổ bật lên (Popup). Vui lòng cho phép Popup để xác thực Email.'
+          : err?.message || 'Không thể xác thực Email qua Google. Vui lòng thử lại.';
+      return { success: false, message: errMsg };
+    }
+  };
+
+  const registerTeacherWithEmail = async (
+    payload: TeacherRegistrationPayload
+  ): Promise<{ success: boolean; message: string; user?: User }> => {
+    try {
+      const fbAccount = await signInWithGoogleVerifiedEmail();
+      const cleanEmail = fbAccount.email.toLowerCase();
+      const nowStr = new Date().toISOString().replace('T', ' ').substring(0, 16);
+
+      if (cleanEmail === SUPER_ADMIN_EMAIL) {
+        await signOutFirebase();
+        return {
+          success: false,
+          message: `Email ${SUPER_ADMIN_EMAIL} là tài khoản Super Admin tối cao, vui lòng sử dụng nút Đăng nhập Super Admin.`,
+        };
+      }
+
+      let existingRemote: User | null = null;
+      try {
+        existingRemote = await fetchEmailAccountFromFirestore(cleanEmail);
+      } catch {
+        existingRemote = null;
+      }
+
+      const existingLocal = users.find((u) => u.email.toLowerCase() === cleanEmail);
+      const existing = existingRemote || existingLocal;
+
+      if (existing) {
+        await signOutFirebase();
+        if (existing.approvalStatus === 'pending_approval') {
+          return {
+            success: false,
+            message: `Email ${cleanEmail} đã gửi yêu cầu đăng ký trước đó và đang chờ Admin hoặc Super Admin xét duyệt.`,
+          };
+        }
+        if (existing.approvalStatus === 'approved' && existing.status === 'active') {
+          return {
+            success: false,
+            message: `Email ${cleanEmail} đã được Admin / Super Admin cấp tài khoản hoặc phê duyệt! Vui lòng chuyển sang nút Đăng nhập bằng Email để xác thực và vào hệ thống.`,
+          };
+        }
+      }
+
+      const cleanFullName = payload.fullName.trim() || fbAccount.displayName;
+      const newTeacherUser: User = {
+        id: `usr-tch-${Date.now()}`,
+        username: cleanEmail.split('@')[0],
+        fullName: cleanFullName,
+        email: cleanEmail,
+        phone: payload.phone?.trim() || '',
+        role: 'teacher',
+        status: 'locked',
+        emailVerified: true,
+        verifiedAt: nowStr,
+        approvalStatus: 'pending_approval',
+        registrationSource: 'self_registered',
+        subject: payload.subject || 'Toán học',
+        homeroomClassName: payload.homeroomClassName?.trim() || '',
+        firebaseUid: fbAccount.uid,
+        createdAt: nowStr.slice(0, 10),
+        permissions: buildDefaultPermissions('teacher'),
+      };
+
+      try {
+        await submitSelfTeacherRegistrationInFirestore(newTeacherUser);
+      } catch (err) {
+        console.warn('Firestore teacher registration sync warning:', err);
+      }
+
+      // Sign out Firebase session until approved by Admin/Super Admin
+      await signOutFirebase();
+
+      setUsers((prev) => {
+        const filtered = prev.filter((u) => u.email.toLowerCase() !== cleanEmail);
+        return [newTeacherUser, ...filtered];
+      });
+
+      logAction(
+        'CREATE',
+        'USER',
+        `Giáo viên ${cleanFullName} (${cleanEmail}) đã xác thực email và gửi yêu cầu phê duyệt tài khoản.`,
+        'WARNING'
+      );
+
+      return {
+        success: true,
+        message: `Đã xác thực email ${cleanEmail} và gửi yêu cầu đăng ký Giáo viên thành công! Vui lòng chờ Admin hoặc Super Admin chấp thuận trước khi đăng nhập.`,
+        user: newTeacherUser,
+      };
+    } catch (err: any) {
+      const errMsg =
+        err?.code === 'auth/popup-closed-by-user'
+          ? 'Bạn đã đóng cửa sổ xác thực Google Email trước khi hoàn tất đăng ký.'
+          : err?.message || 'Không thể xác thực Email Google khi đăng ký. Vui lòng thử lại.';
+      return { success: false, message: errMsg };
+    }
+  };
+
+  const approveTeacherAccount = async (userId: string) => {
+    const target = users.find((u) => u.id === userId);
+    if (!target) return;
+    const nowStr = new Date().toISOString().replace('T', ' ').substring(0, 16);
+    const approverLabel = currentUser
+      ? `${currentUser.fullName} (${currentUser.email})`
+      : SUPER_ADMIN_EMAIL;
+
+    let linkedTeacherId = target.teacherId;
+    const matchedTeacher = teachers.find(
+      (t) =>
+        t.id === target.teacherId ||
+        t.email.toLowerCase() === target.email.toLowerCase()
+    );
+    if (!matchedTeacher) {
+      const newTeacherId = `tch-${Date.now()}`;
+      linkedTeacherId = newTeacherId;
+      const matchedHomeroom = target.homeroomClassName
+        ? classes.find(
+            (c) =>
+              c.name.toLowerCase() === target.homeroomClassName!.toLowerCase()
+          )
+        : undefined;
+      const newTeacher: Teacher = {
+        id: newTeacherId,
+        teacherCode: `GV-${String(teachers.length + 1).padStart(3, '0')}`,
+        fullName: target.fullName,
+        gender: 'Nữ',
+        subject: target.subject || 'Toán học',
+        email: target.email,
+        phone: target.phone || '',
+        isHomeroom: Boolean(target.homeroomClassName),
+        homeroomClassId: matchedHomeroom?.id,
+        assignedClasses: matchedHomeroom ? [matchedHomeroom.id] : [],
+        status: 'active',
+      };
+      setTeachers((prev) => [newTeacher, ...prev]);
+    } else {
+      linkedTeacherId = matchedTeacher.id;
+    }
+
+    const approvedUser: User = {
+      ...target,
+      role: target.role === 'super_admin' ? 'teacher' : target.role,
+      status: 'active',
+      approvalStatus: 'approved',
+      approvedBy: approverLabel,
+      approvedAt: nowStr,
+      teacherId: linkedTeacherId,
+    };
+
+    setUsers((prev) => prev.map((u) => (u.id === userId ? approvedUser : u)));
+    try {
+      await upsertUserAndEmailAccountInFirestore(approvedUser);
+    } catch (err) {
+      console.warn('Firestore approval sync warning:', err);
+    }
+
+    logAction(
+      'UPDATE',
+      'USER',
+      `${approverLabel} đã CHẤP THUẬN tài khoản Giáo viên: ${target.fullName} (${target.email})`,
+      'SUCCESS'
+    );
+  };
+
+  const rejectTeacherAccount = async (userId: string) => {
+    const target = users.find((u) => u.id === userId);
+    if (!target) return;
+    const nowStr = new Date().toISOString().replace('T', ' ').substring(0, 16);
+    const approverLabel = currentUser
+      ? `${currentUser.fullName} (${currentUser.email})`
+      : SUPER_ADMIN_EMAIL;
+
+    const rejectedUser: User = {
+      ...target,
+      status: 'locked',
+      approvalStatus: 'rejected',
+      approvedBy: approverLabel,
+      approvedAt: nowStr,
+    };
+
+    setUsers((prev) => prev.map((u) => (u.id === userId ? rejectedUser : u)));
+    try {
+      await upsertUserAndEmailAccountInFirestore(rejectedUser);
+    } catch (err) {
+      console.warn('Firestore rejection sync warning:', err);
+    }
+
+    logAction(
+      'UPDATE',
+      'USER',
+      `${approverLabel} đã TỪ CHỐI yêu cầu tài khoản Giáo viên: ${target.fullName} (${target.email})`,
+      'WARNING'
+    );
   };
 
   const loginAsRole = (role: UserRole) => {
@@ -475,6 +975,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   const logout = () => {
     const prevName = currentUser ? currentUser.fullName : 'Tài khoản';
     logAction('LOGOUT', 'USER', `Đăng xuất an toàn tài khoản [${prevName}] khỏi hệ thống.`);
+    void signOutFirebase();
     setCurrentUser(null);
     setAuthenticatedSuperAdmin(null);
     setCurrentRole('student');
@@ -654,56 +1155,156 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
   // Users & Roles
   const addUser = (userData: Omit<User, 'id' | 'createdAt'>) => {
+    const cleanEmail = userData.email.trim().toLowerCase();
+    if (!cleanEmail || cleanEmail === SUPER_ADMIN_EMAIL) {
+      return;
+    }
+    const safeRole: UserRole =
+      userData.role === 'super_admin' ? 'admin' : userData.role;
     const id = `usr-${Date.now()}`;
     const nowStr = new Date().toISOString().slice(0, 10);
-    const newUser: User = { ...userData, id, createdAt: nowStr };
+    const requiresEmailVerify =
+      safeRole === 'teacher' || safeRole === 'admin';
+    const newUser: User = {
+      ...userData,
+      id,
+      role: safeRole,
+      isSuperAdmin: false,
+      email: cleanEmail,
+      createdAt: nowStr,
+      approvalStatus: userData.approvalStatus || 'approved',
+      registrationSource: userData.registrationSource || 'admin_created',
+      emailVerified:
+        typeof userData.emailVerified === 'boolean'
+          ? userData.emailVerified
+          : !requiresEmailVerify,
+      approvedBy:
+        userData.approvedBy ||
+        (currentUser ? `${currentUser.fullName} (${currentUser.email})` : SUPER_ADMIN_EMAIL),
+      approvedAt: userData.approvedAt || new Date().toISOString().replace('T', ' ').substring(0, 16),
+    };
     setUsers((prev) => [newUser, ...prev]);
-    logAction('CREATE', 'USER', `Tạo tài khoản: ${userData.username} (${userData.role})`);
+    if (auth.currentUser) {
+      void upsertUserAndEmailAccountInFirestore(newUser).catch((err) =>
+        console.warn('Firestore addUser sync warning:', err)
+      );
+    }
+    logAction(
+      'CREATE',
+      'USER',
+      `Cấp tài khoản trước: ${newUser.email} (${newUser.role})${requiresEmailVerify ? ' — Chờ xác thực Email khi đăng nhập' : ''}`
+    );
   };
 
   const updateUser = (id: string, updates: Partial<User>) => {
-    setUsers((prev) => prev.map((u) => (u.id === id ? { ...u, ...updates } : u)));
-    logAction('UPDATE', 'USER', `Cập nhật tài khoản ID: ${id}`);
+    const existing = users.find((u) => u.id === id);
+    if (!existing) return;
+
+    const isProtectedSuper =
+      existing.role === 'super_admin' ||
+      existing.email.toLowerCase() === SUPER_ADMIN_EMAIL;
+    const nextEmail = isProtectedSuper
+      ? SUPER_ADMIN_EMAIL
+      : (updates.email ?? existing.email).trim().toLowerCase();
+    const nextRole: UserRole = isProtectedSuper
+      ? 'super_admin'
+      : updates.role === 'super_admin'
+      ? existing.role
+      : updates.role ?? existing.role;
+
+    const emailChanged = !isProtectedSuper && nextEmail !== existing.email.toLowerCase();
+    const updatedUser: User = {
+      ...existing,
+      ...updates,
+      email: nextEmail,
+      role: nextRole,
+      isSuperAdmin: isProtectedSuper,
+      emailVerified: emailChanged ? false : (updates.emailVerified ?? existing.emailVerified),
+    };
+
+    setUsers((prev) => prev.map((u) => (u.id === id ? updatedUser : u)));
+    if (auth.currentUser) {
+      if (emailChanged && existing.email) {
+        void deleteUserAndEmailAccountInFirestore(existing.id, existing.email).catch(() => {});
+      }
+      void upsertUserAndEmailAccountInFirestore(updatedUser).catch((err) =>
+        console.warn('Firestore updateUser sync warning:', err)
+      );
+    }
+    logAction('UPDATE', 'USER', `Cập nhật tài khoản: ${updatedUser.email || updatedUser.username}`);
   };
 
   const deleteUser = (id: string) => {
     const target = users.find((u) => u.id === id);
+    if (!target || target.role === 'super_admin' || target.email.toLowerCase() === SUPER_ADMIN_EMAIL) {
+      return;
+    }
     setUsers((prev) => prev.filter((u) => u.id !== id));
+    if (auth.currentUser) {
+      void deleteUserAndEmailAccountInFirestore(id, target.email).catch((err) =>
+        console.warn('Firestore deleteUser sync warning:', err)
+      );
+    }
     logAction('DELETE', 'USER', `Xóa tài khoản người dùng: ${target?.username || id}`);
   };
 
   const bulkDeleteUsers = (userIds: string[]) => {
-    // Keep system admin safe
-    const idsToDelete = userIds.filter((id) => {
-      const u = users.find((x) => x.id === id);
-      return u && u.username !== 'admin';
-    });
+    // Keep system super admin safe
+    const targetsToDelete = users.filter(
+      (u) =>
+        userIds.includes(u.id) &&
+        u.username !== 'admin' &&
+        u.role !== 'super_admin' &&
+        !u.isSuperAdmin &&
+        u.email.toLowerCase() !== SUPER_ADMIN_EMAIL
+    );
+    const idsToDelete = targetsToDelete.map((u) => u.id);
     setUsers((prev) => prev.filter((u) => !idsToDelete.includes(u.id)));
+    if (auth.currentUser) {
+      targetsToDelete.forEach((t) => {
+        void deleteUserAndEmailAccountInFirestore(t.id, t.email).catch((err) =>
+          console.warn('Firestore bulkDelete sync warning:', err)
+        );
+      });
+    }
     logAction('DELETE', 'USER', `Xóa hàng loạt ${idsToDelete.length} tài khoản người dùng thành công.`);
   };
 
   const toggleUserStatus = (id: string) => {
-    setUsers((prev) =>
-      prev.map((u) => {
-        if (u.id === id) {
-          const newStatus = u.status === 'active' ? 'locked' : 'active';
-          logAction(
-            'UPDATE',
-            'USER',
-            `${newStatus === 'locked' ? 'Khóa' : 'Kích hoạt'} tài khoản: ${u.username}`,
-            newStatus === 'locked' ? 'WARNING' : 'SUCCESS'
-          );
-          return { ...u, status: newStatus };
-        }
-        return u;
-      })
+    const existing = users.find((u) => u.id === id);
+    if (!existing) return;
+    if (existing.role === 'super_admin' || existing.email.toLowerCase() === SUPER_ADMIN_EMAIL) {
+      return;
+    }
+    const newStatus = existing.status === 'active' ? 'locked' : 'active';
+    const updatedUser: User = { ...existing, status: newStatus };
+
+    setUsers((prev) => prev.map((u) => (u.id === id ? updatedUser : u)));
+    logAction(
+      'UPDATE',
+      'USER',
+      `${newStatus === 'locked' ? 'Khóa' : 'Kích hoạt'} tài khoản: ${existing.username}`,
+      newStatus === 'locked' ? 'WARNING' : 'SUCCESS'
     );
+    if (auth.currentUser) {
+      void upsertUserAndEmailAccountInFirestore(updatedUser).catch((err) =>
+        console.warn('Firestore toggleUserStatus sync warning:', err)
+      );
+    }
   };
 
   const updateUserPermissions = (id: string, permissions: UserPermissions) => {
-    setUsers((prev) => prev.map((u) => (u.id === id ? { ...u, permissions } : u)));
-    const target = users.find((u) => u.id === id);
-    logAction('UPDATE', 'USER', `Thay đổi chi tiết phân quyền cho tài khoản: ${target?.username}`);
+    const existing = users.find((u) => u.id === id);
+    if (!existing) return;
+    const updatedUser: User = { ...existing, permissions };
+
+    setUsers((prev) => prev.map((u) => (u.id === id ? updatedUser : u)));
+    if (auth.currentUser) {
+      void upsertUserAndEmailAccountInFirestore(updatedUser).catch((err) =>
+        console.warn('Firestore updateUserPermissions sync warning:', err)
+      );
+    }
+    logAction('UPDATE', 'USER', `Thay đổi chi tiết phân quyền cho tài khoản: ${existing.username}`);
   };
 
   // Question Bank
@@ -1305,6 +1906,11 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         setCurrentRole: handleSetCurrentRole,
         switchUser,
         login,
+        loginWithGoogleEmail,
+        registerTeacherWithEmail,
+        approveTeacherAccount,
+        rejectTeacherAccount,
+        refreshEmailAccountsFromCloud,
         loginAsRole,
         logout,
         academicYears,

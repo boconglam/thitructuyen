@@ -1,61 +1,234 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    // Global safety net
+    // Global default-deny safety net
     match /{document=**} {
       allow read, write: if false;
     }
 
-    function isSignedIn() {
-      return request.auth != null;
+    // ==================== PRIMITIVES & IDENTITY HELPERS ====================
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidEmailKey(emailKey) {
+      return emailKey is string && emailKey.size() >= 3 && emailKey.size() <= 160;
+    }
+
+    function isSignedInVerified() {
+      return request.auth != null
+        && request.auth.token.email != null
+        && request.auth.token.email_verified == true;
+    }
+
+    function callerEmailLower() {
+      return request.auth.token.email.lower();
+    }
+
+    function isSuperAdmin() {
+      return isSignedInVerified() && callerEmailLower() == 'boconglam@gmail.com';
+    }
+
+    function hasApprovedEmailRole(targetRole) {
+      return isSignedInVerified()
+        && exists(/databases/$(database)/documents/emailAccounts/$(callerEmailLower()))
+        && get(/databases/$(database)/documents/emailAccounts/$(callerEmailLower())).data.role == targetRole
+        && get(/databases/$(database)/documents/emailAccounts/$(callerEmailLower())).data.approvalStatus == 'approved'
+        && get(/databases/$(database)/documents/emailAccounts/$(callerEmailLower())).data.status == 'active'
+        && get(/databases/$(database)/documents/emailAccounts/$(callerEmailLower())).data.emailVerified == true;
     }
 
     function isAdmin() {
-      return isSignedIn() && (
-        request.auth.token.email == 'boconglam@gmail.com' ||
-        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
-      );
+      return isSuperAdmin()
+        || hasApprovedEmailRole('admin')
+        || (isSignedInVerified() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
     }
 
-    match /system/{docId} {
-      allow read: if true;
-      allow write: if true;
+    function isApprovedTeacher() {
+      return isAdmin() || hasApprovedEmailRole('teacher');
+    }
+
+    // ==================== VALIDATION BLUEPRINTS ====================
+    function isValidAdminDoc(data) {
+      return data.keys().hasAll(['uid', 'email', 'role'])
+        && data.keys().hasOnly(['uid', 'email', 'role', 'grantedAt', '_syncedAt'])
+        && data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
+        && data.role in ['super_admin', 'admin'];
+    }
+
+    function isValidEmailAccount(data) {
+      return data.keys().hasAll(['userId', 'email', 'fullName', 'role', 'status', 'approvalStatus', 'emailVerified'])
+        && data.keys().hasOnly([
+          'userId', 'email', 'fullName', 'phone', 'subject', 'homeroomClassName',
+          'role', 'status', 'approvalStatus', 'emailVerified', 'registrationSource',
+          'firebaseUid', 'approvedBy', 'approvedAt', 'verifiedAt', 'createdAt', 'lastLogin', '_syncedAt'
+        ])
+        && data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
+        && data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 160
+        && data.role in ['super_admin', 'admin', 'teacher', 'student', 'proctor']
+        && data.status in ['active', 'locked']
+        && data.approvalStatus in ['approved', 'pending_approval', 'rejected']
+        && data.emailVerified is bool
+        && (!('phone' in data) || (data.phone is string && data.phone.size() <= 32))
+        && (!('subject' in data) || (data.subject is string && data.subject.size() <= 100))
+        && (!('homeroomClassName' in data) || (data.homeroomClassName is string && data.homeroomClassName.size() <= 64))
+        && (!('firebaseUid' in data) || (data.firebaseUid is string && data.firebaseUid.size() <= 128))
+        && (!('approvedBy' in data) || (data.approvedBy is string && data.approvedBy.size() <= 160))
+        && (!('approvedAt' in data) || (data.approvedAt is string && data.approvedAt.size() <= 64))
+        && (!('verifiedAt' in data) || (data.verifiedAt is string && data.verifiedAt.size() <= 64))
+        && (!('createdAt' in data) || (data.createdAt is string && data.createdAt.size() <= 64))
+        && (!('lastLogin' in data) || (data.lastLogin is string && data.lastLogin.size() <= 64));
+    }
+
+    function isSelfTeacherRegistrationCreate(data, emailKey) {
+      return isSignedInVerified()
+        && callerEmailLower() == emailKey
+        && callerEmailLower() != 'boconglam@gmail.com'
+        && data.email.lower() == callerEmailLower()
+        && data.role == 'teacher'
+        && data.status == 'locked'
+        && data.approvalStatus == 'pending_approval'
+        && data.emailVerified == true
+        && data.registrationSource == 'self_registered'
+        && data.firebaseUid == request.auth.uid;
+    }
+
+    function isValidUserDoc(data) {
+      return data.keys().hasAll(['id', 'username', 'fullName', 'email', 'role', 'status'])
+        && data.id is string && data.id.size() >= 1 && data.id.size() <= 128
+        && data.username is string && data.username.size() >= 1 && data.username.size() <= 128
+        && data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 160
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
+        && data.role in ['super_admin', 'admin', 'teacher', 'student', 'proctor']
+        && data.status in ['active', 'locked'];
+    }
+
+    // ==================== COLLECTION RULES ====================
+    match /admins/{uid} {
+      allow get: if isValidId(uid) && isSignedInVerified() && (request.auth.uid == uid || isSuperAdmin());
+      allow list: if isSuperAdmin();
+      allow create, update: if isValidId(uid) && isValidAdminDoc(incoming()) && (
+        (isSuperAdmin() && request.auth.uid == uid && incoming().uid == uid && incoming().email.lower() == 'boconglam@gmail.com' && incoming().role == 'super_admin')
+        || isSuperAdmin()
+      );
+      allow delete: if isValidId(uid) && isSuperAdmin() && uid != request.auth.uid;
+    }
+
+    match /emailAccounts/{emailKey} {
+      allow get: if isValidEmailKey(emailKey) && (
+        isAdmin() || (isSignedInVerified() && callerEmailLower() == emailKey)
+      );
+      allow list: if isAdmin();
+      allow create: if isValidEmailKey(emailKey) && isValidEmailAccount(incoming()) && (
+        isAdmin() || isSelfTeacherRegistrationCreate(incoming(), emailKey)
+      );
+      allow update: if isValidEmailKey(emailKey) && isValidEmailAccount(incoming()) && (
+        isAdmin() || (
+          isSignedInVerified()
+          && callerEmailLower() == emailKey
+          && existing().approvalStatus == 'approved'
+          && existing().status == 'active'
+          && incoming().diff(existing()).affectedKeys().hasOnly(['emailVerified', 'firebaseUid', 'verifiedAt', 'lastLogin'])
+          && incoming().emailVerified == true
+          && incoming().firebaseUid == request.auth.uid
+          && incoming().role == existing().role
+          && incoming().approvalStatus == existing().approvalStatus
+          && incoming().status == existing().status
+        )
+      );
+      allow delete: if isValidEmailKey(emailKey) && isAdmin() && emailKey != 'boconglam@gmail.com';
     }
 
     match /users/{userId} {
-      allow read, write: if true;
+      allow get: if isValidId(userId) && (
+        isAdmin() || (isSignedInVerified() && existing().email.lower() == callerEmailLower())
+      );
+      allow list: if isAdmin();
+      allow create: if isValidId(userId) && isValidUserDoc(incoming()) && (
+        isAdmin() || (
+          isSignedInVerified()
+          && incoming().email.lower() == callerEmailLower()
+          && incoming().role == 'teacher'
+          && incoming().status == 'locked'
+          && incoming().approvalStatus == 'pending_approval'
+          && incoming().emailVerified == true
+          && incoming().firebaseUid == request.auth.uid
+        )
+      );
+      allow update: if isValidId(userId) && isValidUserDoc(incoming()) && (
+        isAdmin() || (
+          isSignedInVerified()
+          && existing().email.lower() == callerEmailLower()
+          && existing().approvalStatus == 'approved'
+          && existing().status == 'active'
+          && incoming().diff(existing()).affectedKeys().hasOnly(['emailVerified', 'firebaseUid', 'verifiedAt', 'lastLogin'])
+          && incoming().emailVerified == true
+          && incoming().firebaseUid == request.auth.uid
+          && incoming().role == existing().role
+          && incoming().approvalStatus == existing().approvalStatus
+          && incoming().status == existing().status
+        )
+      );
+      allow delete: if isValidId(userId) && isAdmin() && existing().role != 'super_admin';
+    }
+
+    match /system/{docId} {
+      allow get: if isValidId(docId) && (
+        docId == 'connection_test' || docId == 'publishedRankings' || isApprovedTeacher()
+      );
+      allow list: if isAdmin();
+      allow create, update, delete: if isValidId(docId) && isAdmin();
     }
 
     match /academicYears/{yearId} {
-      allow read, write: if true;
+      allow read: if isApprovedTeacher();
+      allow create, update, delete: if isValidId(yearId) && isAdmin();
     }
 
     match /classes/{classId} {
-      allow read, write: if true;
+      allow read: if isApprovedTeacher();
+      allow create, update, delete: if isValidId(classId) && isApprovedTeacher();
     }
 
     match /students/{studentId} {
-      allow read, write: if true;
+      allow read: if isApprovedTeacher();
+      allow create, update, delete: if isValidId(studentId) && isApprovedTeacher();
     }
 
     match /teachers/{teacherId} {
-      allow read, write: if true;
+      allow read: if isApprovedTeacher();
+      allow create, update, delete: if isValidId(teacherId) && isAdmin();
     }
 
     match /questions/{questionId} {
-      allow read, write: if true;
+      allow read: if isApprovedTeacher();
+      allow create, update, delete: if isValidId(questionId) && isApprovedTeacher();
     }
 
     match /exams/{examId} {
-      allow read, write: if true;
+      allow read: if isApprovedTeacher();
+      allow create, update, delete: if isValidId(examId) && isApprovedTeacher();
     }
 
     match /attempts/{attemptId} {
-      allow read, write: if true;
+      allow read: if isApprovedTeacher();
+      allow create, update, delete: if isValidId(attemptId) && isApprovedTeacher();
     }
 
     match /auditLogs/{logId} {
-      allow read, write: if true;
+      allow read: if isAdmin();
+      allow create: if isValidId(logId) && isSignedInVerified();
+      allow update, delete: if isValidId(logId) && isSuperAdmin();
     }
   }
 }

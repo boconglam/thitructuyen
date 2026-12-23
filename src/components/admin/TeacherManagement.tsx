@@ -1,15 +1,33 @@
 import React, { useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import { Teacher } from '../../types';
-import { Briefcase, UserPlus, Search, Filter, Download, Edit2, Trash2, Mail, Phone, BookOpen } from 'lucide-react';
+import { buildDefaultPermissions } from '../../firebase/firestoreService';
+import {
+  Briefcase,
+  UserPlus,
+  Search,
+  Filter,
+  Download,
+  Edit2,
+  Trash2,
+  Mail,
+  Phone,
+  BookOpen,
+  CheckCircle2,
+  Clock,
+  AlertCircle,
+} from 'lucide-react';
 import { exportToExcel } from '../../utils/excelHelper';
 
 export const TeacherManagement: React.FC = () => {
-  const { teachers, classes, addTeacher, updateTeacher, deleteTeacher } = useApp();
+  const { teachers, classes, users, addTeacher, updateTeacher, deleteTeacher, addUser } = useApp();
   const [searchTerm, setSearchTerm] = useState('');
   const [subjectFilter, setSubjectFilter] = useState<string>('all');
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingTeacher, setEditingTeacher] = useState<Teacher | null>(null);
+  const [formError, setFormError] = useState('');
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [createEmailAccount, setCreateEmailAccount] = useState(true);
 
   const [formData, setFormData] = useState({
     teacherCode: '',
@@ -37,6 +55,8 @@ export const TeacherManagement: React.FC = () => {
 
   const handleOpenAdd = () => {
     setEditingTeacher(null);
+    setFormError('');
+    setCreateEmailAccount(true);
     const nextNum = teachers.length + 1;
     setFormData({
       teacherCode: `GV-${String(nextNum).padStart(3, '0')}`,
@@ -55,6 +75,7 @@ export const TeacherManagement: React.FC = () => {
 
   const handleOpenEdit = (t: Teacher) => {
     setEditingTeacher(t);
+    setFormError('');
     setFormData({
       teacherCode: t.teacherCode,
       fullName: t.fullName,
@@ -72,15 +93,46 @@ export const TeacherManagement: React.FC = () => {
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!formData.teacherCode || !formData.fullName) {
-      alert('Vui lòng điền đủ Mã giáo viên và Họ tên.');
+    setFormError('');
+    if (!formData.teacherCode.trim() || !formData.fullName.trim()) {
+      setFormError('Vui lòng điền đủ Mã giáo viên và Họ tên.');
       return;
     }
 
+    const cleanEmail = formData.email.trim().toLowerCase();
+    if (!editingTeacher && createEmailAccount) {
+      if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+        setFormError('Vui lòng nhập địa chỉ Email hợp lệ để cấp tài khoản đăng nhập (hoặc bỏ chọn cấp tài khoản).');
+        return;
+      }
+    }
+
     if (editingTeacher) {
-      updateTeacher(editingTeacher.id, { ...formData });
+      updateTeacher(editingTeacher.id, { ...formData, email: cleanEmail || formData.email });
     } else {
-      addTeacher({ ...formData });
+      addTeacher({ ...formData, email: cleanEmail || formData.email });
+      if (createEmailAccount && cleanEmail) {
+        const alreadyExists = users.some(
+          (u) => u.email.trim().toLowerCase() === cleanEmail
+        );
+        if (!alreadyExists) {
+          addUser({
+            username: cleanEmail.split('@')[0],
+            fullName: formData.fullName.trim(),
+            email: cleanEmail,
+            phone: formData.phone.trim(),
+            role: 'teacher',
+            status: 'active',
+            emailVerified: false,
+            approvalStatus: 'approved',
+            registrationSource: 'admin_created',
+            subject: formData.subject,
+            homeroomClassName:
+              classes.find((c) => c.id === formData.homeroomClassId)?.name || undefined,
+            permissions: buildDefaultPermissions('teacher'),
+          });
+        }
+      }
     }
 
     setIsModalOpen(false);
@@ -181,6 +233,9 @@ export const TeacherManagement: React.FC = () => {
             <tbody className="divide-y divide-slate-100">
               {filteredTeachers.map((t) => {
                 const homeroomClass = classes.find((c) => c.id === t.homeroomClassId);
+                const linkedAccount = t.email
+                  ? users.find((u) => u.email.toLowerCase() === t.email.toLowerCase())
+                  : undefined;
                 return (
                   <tr key={t.id} className="hover:bg-slate-50/70 transition-colors">
                     <td className="py-3.5 px-4">
@@ -203,7 +258,26 @@ export const TeacherManagement: React.FC = () => {
                     <td className="py-3.5 px-4 text-xs">
                       <div className="flex items-center gap-1.5 text-slate-700">
                         <Mail className="w-3.5 h-3.5 text-slate-400" />
-                        {t.email}
+                        <span>{t.email || '—'}</span>
+                        {linkedAccount && (
+                          linkedAccount.emailVerified ? (
+                            <span
+                              title="Email đã xác thực"
+                              className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-semibold"
+                            >
+                              <CheckCircle2 className="w-2.5 h-2.5" />
+                              Đã xác thực
+                            </span>
+                          ) : (
+                            <span
+                              title="Chờ giáo viên xác thực Email ở lần đăng nhập đầu"
+                              className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-amber-50 text-amber-700 border border-amber-200 text-[10px] font-semibold"
+                            >
+                              <Clock className="w-2.5 h-2.5" />
+                              Chờ xác thực
+                            </span>
+                          )
+                        )}
                       </div>
                       <div className="flex items-center gap-1.5 text-slate-400 mt-0.5">
                         <Phone className="w-3.5 h-3.5 text-slate-400" />
@@ -240,17 +314,34 @@ export const TeacherManagement: React.FC = () => {
                         >
                           <Edit2 className="w-4 h-4" />
                         </button>
-                        <button
-                          title="Xóa giáo viên"
-                          onClick={() => {
-                            if (confirm(`Bạn có chắc muốn xóa giáo viên ${t.fullName}?`)) {
-                              deleteTeacher(t.id);
-                            }
-                          }}
-                          className="p-1.5 rounded-lg text-slate-500 hover:text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
+                        {confirmDeleteId === t.id ? (
+                          <div className="inline-flex items-center gap-1 bg-rose-50 px-2 py-1 rounded-lg border border-rose-200">
+                            <button
+                              onClick={() => {
+                                deleteTeacher(t.id);
+                                setConfirmDeleteId(null);
+                              }}
+                              className="text-[11px] font-bold text-rose-700 hover:underline cursor-pointer"
+                            >
+                              Xóa
+                            </button>
+                            <span className="text-slate-300">|</span>
+                            <button
+                              onClick={() => setConfirmDeleteId(null)}
+                              className="text-[11px] font-medium text-slate-500 hover:underline cursor-pointer"
+                            >
+                              Hủy
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            title="Xóa giáo viên"
+                            onClick={() => setConfirmDeleteId(t.id)}
+                            className="p-1.5 rounded-lg text-slate-500 hover:text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        )}
                       </div>
                     </td>
                   </tr>
@@ -270,6 +361,12 @@ export const TeacherManagement: React.FC = () => {
               {editingTeacher ? `Chỉnh sửa hồ sơ ${editingTeacher.fullName}` : 'Thêm giáo viên mới'}
             </h3>
             <form onSubmit={handleSubmit} className="space-y-4">
+              {formError && (
+                <div className="flex items-start gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">
+                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                  <span>{formError}</span>
+                </div>
+              )}
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-semibold uppercase tracking-wider text-slate-600 mb-1">
@@ -357,14 +454,14 @@ export const TeacherManagement: React.FC = () => {
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-semibold uppercase tracking-wider text-slate-600 mb-1">
-                    Email
+                    Email {createEmailAccount && !editingTeacher ? '*' : ''}
                   </label>
                   <input
                     type="email"
-                    placeholder="email@tdc3htp.edu.vn"
+                    placeholder="giaovien@gmail.com"
                     value={formData.email}
                     onChange={(e) => setFormData({ ...formData, email: e.target.value })}
-                    className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500"
+                    className="w-full px-3.5 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500"
                   />
                 </div>
                 <div>
@@ -376,10 +473,25 @@ export const TeacherManagement: React.FC = () => {
                     placeholder="0912..."
                     value={formData.phone}
                     onChange={(e) => setFormData({ ...formData, phone: e.target.value })}
-                    className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500"
+                    className="w-full px-3.5 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500"
                   />
                 </div>
               </div>
+
+              {!editingTeacher && (
+                <label className="flex items-start gap-2.5 p-3 rounded-lg bg-indigo-50/70 border border-indigo-200/80 text-xs text-slate-700 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={createEmailAccount}
+                    onChange={(e) => setCreateEmailAccount(e.target.checked)}
+                    className="mt-0.5 rounded border-indigo-300 text-indigo-600 focus:ring-indigo-500"
+                  />
+                  <span>
+                    <strong className="text-indigo-900 block">Cấp sẵn tài khoản đăng nhập bằng Email này</strong>
+                    Giáo viên sẽ bắt buộc xác thực đúng Email Google ở lần đăng nhập đầu tiên trước khi sử dụng quyền.
+                  </span>
+                </label>
+              )}
 
               <div className="flex items-center justify-end gap-3 pt-4 border-t border-slate-100">
                 <button
