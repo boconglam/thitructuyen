@@ -13,6 +13,7 @@ import {
   MoodleSyncConfig,
   RankingRuleConfig,
   PublishedRankingSnapshot,
+  SubjectItem,
 } from '../types';
 
 export const initialAcademicYears: AcademicYear[] = [
@@ -1246,4 +1247,97 @@ export const initialRankingRules: RankingRuleConfig = {
 };
 
 export const initialPublishedRankings: PublishedRankingSnapshot[] = [];
+
+export const initialSubjects: SubjectItem[] = [
+  {
+    id: 'sub-toan',
+    code: 'TOAN',
+    name: 'Toán học',
+    department: 'Tổ Toán - Tin',
+    description: 'Môn Toán học chương trình Giáo dục phổ thông',
+    status: 'active',
+    createdAt: '2025-09-01',
+  },
+  {
+    id: 'sub-ly',
+    code: 'LY',
+    name: 'Vật lý',
+    department: 'Tổ Vật lý - Công nghệ',
+    description: 'Môn Vật lý và thực hành thí nghiệm',
+    status: 'active',
+    createdAt: '2025-09-01',
+  },
+  {
+    id: 'sub-hoa',
+    code: 'HOA',
+    name: 'Hóa học',
+    department: 'Tổ Hóa - Sinh',
+    description: 'Môn Hóa học vô cơ và hữu cơ',
+    status: 'active',
+    createdAt: '2025-09-01',
+  },
+  {
+    id: 'sub-sinh',
+    code: 'SINH',
+    name: 'Sinh học',
+    department: 'Tổ Hóa - Sinh',
+    description: 'Môn Sinh học cơ thể, di truyền và tiến hóa',
+    status: 'active',
+    createdAt: '2025-09-01',
+  },
+  {
+    id: 'sub-van',
+    code: 'VAN',
+    name: 'Ngữ văn',
+    department: 'Tổ Ngữ văn',
+    description: 'Môn Ngữ văn đọc hiểu và làm văn',
+    status: 'active',
+    createdAt: '2025-09-01',
+  },
+  {
+    id: 'sub-anh',
+    code: 'ANH',
+    name: 'Tiếng Anh',
+    department: 'Tổ Ngoại ngữ',
+    description: 'Môn Tiếng Anh giao tiếp và khảo thí chuẩn',
+    status: 'active',
+    createdAt: '2025-09-01',
+  },
+  {
+    id: 'sub-tin',
+    code: 'TIN',
+    name: 'Tin học',
+    department: 'Tổ Toán - Tin',
+    description: 'Môn Tin học ứng dụng và thuật toán lập trình',
+    status: 'active',
+    createdAt: '2025-09-01',
+  },
+  {
+    id: 'sub-su',
+    code: 'SU',
+    name: 'Lịch sử',
+    department: 'Tổ Khoa học Xã hội',
+    description: 'Môn Lịch sử Việt Nam và thế giới',
+    status: 'active',
+    createdAt: '2025-09-01',
+  },
+  {
+    id: 'sub-dia',
+    code: 'DIA',
+    name: 'Địa lý',
+    department: 'Tổ Khoa học Xã hội',
+    description: 'Môn Địa lý tự nhiên và kinh tế xã hội',
+    status: 'active',
+    createdAt: '2025-09-01',
+  },
+  {
+    id: 'sub-gdcd',
+    code: 'GDCD',
+    name: 'GDCD',
+    department: 'Tổ Khoa học Xã hội',
+    description: 'Giáo dục công dân và pháp luật',
+    status: 'active',
+    createdAt: '2025-09-01',
+  },
+];
 

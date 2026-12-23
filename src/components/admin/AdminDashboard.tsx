@@ -13,12 +13,14 @@ import {
   HelpCircle,
   BarChart3,
   Radio,
+  BookOpen,
 } from 'lucide-react';
 import { AccountManagement } from './AccountManagement';
 import { AcademicYearManagement } from './AcademicYearManagement';
 import { ClassManagement } from './ClassManagement';
 import { StudentManagement } from './StudentManagement';
 import { TeacherManagement } from './TeacherManagement';
+import { SubjectManagement } from './SubjectManagement';
 import { ExcelImportView } from './ExcelImportView';
 import { BackupRestoreView } from './BackupRestoreView';
 import { AuditLogsView } from './AuditLogsView';
@@ -34,6 +36,7 @@ type AdminTab =
   | 'classes'
   | 'students'
   | 'teachers'
+  | 'subjects'
   | 'exams'
   | 'questions'
   | 'liveMonitoring'
@@ -52,6 +55,7 @@ export const AdminDashboard: React.FC = () => {
     { id: 'classes', label: 'Danh sách Lớp (Khóa/Mở)', icon: School },
     { id: 'students', label: 'Quản lý Học sinh & Mã duy nhất', icon: GraduationCap },
     { id: 'teachers', label: 'Quản lý Giáo viên', icon: Briefcase },
+    { id: 'subjects', label: 'Quản lý Môn học', icon: BookOpen },
     { id: 'exams', label: 'Quản lý Đề thi & Mã đề', icon: FileText },
     { id: 'questions', label: 'Ngân hàng Câu hỏi', icon: HelpCircle },
     { id: 'liveMonitoring', label: 'Theo dõi Trực tiếp (Live)', icon: Radio },
@@ -94,6 +98,7 @@ export const AdminDashboard: React.FC = () => {
       {activeTab === 'classes' && <ClassManagement />}
       {activeTab === 'students' && <StudentManagement />}
       {activeTab === 'teachers' && <TeacherManagement />}
+      {activeTab === 'subjects' && <SubjectManagement />}
       {activeTab === 'exams' && <ExamManagement />}
       {activeTab === 'questions' && <QuestionBankManagement />}
       {activeTab === 'liveMonitoring' && <LiveProctorMonitor />}

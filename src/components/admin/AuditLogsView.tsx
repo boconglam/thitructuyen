@@ -129,6 +129,7 @@ export const AuditLogsView: React.FC = () => {
             <option value="USER">Tài khoản & Phân quyền (USER)</option>
             <option value="STUDENT">Học sinh (STUDENT)</option>
             <option value="TEACHER">Giáo viên (TEACHER)</option>
+            <option value="SUBJECT">Môn học (SUBJECT)</option>
             <option value="SYSTEM">Hệ thống (SYSTEM)</option>
           </select>
 

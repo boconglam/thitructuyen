@@ -17,7 +17,7 @@ import {
 import { exportToExcel } from '../../utils/excelHelper';
 
 export const QuestionBankManagement: React.FC = () => {
-  const { questions, addQuestion, updateQuestion, deleteQuestion } = useApp();
+  const { questions, subjects: subjectList, addQuestion, updateQuestion, deleteQuestion } = useApp();
   const [searchTerm, setSearchTerm] = useState('');
   const [subjectFilter, setSubjectFilter] = useState<string>('all');
   const [gradeFilter, setGradeFilter] = useState<string>('all');
@@ -25,9 +25,12 @@ export const QuestionBankManagement: React.FC = () => {
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingQuestion, setEditingQuestion] = useState<Question | null>(null);
 
+  const defaultSubjectName =
+    subjectList.find((s) => s.status === 'active')?.name || subjectList[0]?.name || 'Toán học';
+
   const [formData, setFormData] = useState({
     code: '',
-    subject: 'Toán học',
+    subject: defaultSubjectName,
     grade: 12,
     topic: '',
     difficulty: 'medium' as QuestionDifficulty,
@@ -40,7 +43,12 @@ export const QuestionBankManagement: React.FC = () => {
     tags: '',
   });
 
-  const subjects = ['Toán học', 'Vật lý', 'Hóa học', 'Sinh học', 'Ngữ văn', 'Tiếng Anh', 'Tin học', 'Lịch sử', 'Địa lý'];
+  const subjects = Array.from(
+    new Set([
+      ...subjectList.filter((s) => s.status === 'active' || s.name === formData.subject).map((s) => s.name),
+      ...(formData.subject ? [formData.subject] : []),
+    ])
+  );
 
   const filteredQuestions = questions.filter((q) => {
     const matchesSearch =
@@ -58,7 +66,7 @@ export const QuestionBankManagement: React.FC = () => {
     const nextNum = questions.length + 1;
     setFormData({
       code: `Q-${String(nextNum).padStart(3, '0')}`,
-      subject: 'Toán học',
+      subject: defaultSubjectName,
       grade: 12,
       topic: 'Khảo sát hàm số',
       difficulty: 'medium',

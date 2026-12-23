@@ -113,6 +113,19 @@ service cloud.firestore {
         && data.status in ['active', 'locked'];
     }
 
+    function isValidSubjectDoc(data) {
+      return data.keys().hasAll(['id', 'code', 'name', 'status'])
+        && data.keys().hasOnly(['id', 'code', 'name', 'department', 'description', 'status', 'createdAt', '_syncedAt'])
+        && data.id is string && data.id.size() >= 1 && data.id.size() <= 128
+        && data.code is string && data.code.size() >= 1 && data.code.size() <= 32
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 100
+        && data.status in ['active', 'inactive']
+        && (!('department' in data) || (data.department is string && data.department.size() <= 100))
+        && (!('description' in data) || (data.description is string && data.description.size() <= 300))
+        && (!('createdAt' in data) || (data.createdAt is string && data.createdAt.size() <= 64))
+        && (!('_syncedAt' in data) || (data._syncedAt is string && data._syncedAt.size() <= 64));
+    }
+
     // ==================== COLLECTION RULES ====================
     match /admins/{uid} {
       allow get: if isValidId(uid) && isSignedInVerified() && (request.auth.uid == uid || isSuperAdmin());
@@ -208,6 +221,14 @@ service cloud.firestore {
     match /teachers/{teacherId} {
       allow read: if isApprovedTeacher();
       allow create, update, delete: if isValidId(teacherId) && isAdmin();
+    }
+
+    match /subjects/{subjectId} {
+      allow get: if isValidId(subjectId) && isApprovedTeacher();
+      allow list: if isApprovedTeacher();
+      allow create: if isValidId(subjectId) && isAdmin() && isValidSubjectDoc(incoming()) && incoming().id == subjectId;
+      allow update: if isValidId(subjectId) && isAdmin() && isValidSubjectDoc(incoming()) && incoming().id == existing().id;
+      allow delete: if isValidId(subjectId) && isAdmin();
     }
 
     match /questions/{questionId} {

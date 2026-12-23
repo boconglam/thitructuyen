@@ -48,6 +48,7 @@ export const LoginPage: React.FC = () => {
     exams,
     studyTopics,
     students,
+    subjects,
     attempts,
     currentAcademicYear,
     moodleConfig,
@@ -544,9 +545,13 @@ export const LoginPage: React.FC = () => {
                   className="px-3 py-2 bg-slate-800/90 border border-slate-700 rounded-xl text-xs text-slate-200 focus:outline-hidden cursor-pointer"
                 >
                   <option value="all">Tất cả Môn học</option>
-                  <option value="Toán học">Toán học</option>
-                  <option value="Tiếng Anh">Tiếng Anh</option>
-                  <option value="Tin học">Tin học</option>
+                  {subjects
+                    .filter((s) => s.status === 'active')
+                    .map((s) => (
+                      <option key={s.id} value={s.name}>
+                        {s.name}
+                      </option>
+                    ))}
                 </select>
               </div>
             </div>
@@ -1359,16 +1364,13 @@ export const LoginPage: React.FC = () => {
                         onChange={(e) => setRegSubject(e.target.value)}
                         className="w-full px-3.5 py-2.5 bg-slate-950/70 border border-slate-700 rounded-xl text-sm text-white focus:outline-hidden focus:border-indigo-500 cursor-pointer"
                       >
-                        <option value="Toán học">Toán học</option>
-                        <option value="Vật lý">Vật lý</option>
-                        <option value="Hóa học">Hóa học</option>
-                        <option value="Sinh học">Sinh học</option>
-                        <option value="Ngữ văn">Ngữ văn</option>
-                        <option value="Tiếng Anh">Tiếng Anh</option>
-                        <option value="Tin học">Tin học</option>
-                        <option value="Lịch sử">Lịch sử</option>
-                        <option value="Địa lý">Địa lý</option>
-                        <option value="GDCD">GDCD</option>
+                        {subjects
+                          .filter((s) => s.status === 'active')
+                          .map((s) => (
+                            <option key={s.id} value={s.name}>
+                              {s.name}
+                            </option>
+                          ))}
                       </select>
                     </div>
 

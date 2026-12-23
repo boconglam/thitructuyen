@@ -30,17 +30,20 @@ import {
 } from 'lucide-react';
 
 export const ExamManagement: React.FC = () => {
-  const { exams, questions, classes, addExam, updateExam, deleteExam, toggleExamStatus, currentAcademicYear } = useApp();
+  const { exams, questions, classes, subjects: subjectList, addExam, updateExam, deleteExam, toggleExamStatus, currentAcademicYear } = useApp();
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState<string>('all');
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingExam, setEditingExam] = useState<Exam | null>(null);
 
+  const defaultSubjectName =
+    subjectList.find((s) => s.status === 'active')?.name || subjectList[0]?.name || 'Toán học';
+
   const [formData, setFormData] = useState({
     code: '',
     title: '',
     description: '',
-    subject: 'Toán học',
+    subject: defaultSubjectName,
     grade: 12,
     durationMinutes: 45,
     totalPoints: 10,
@@ -171,7 +174,12 @@ export const ExamManagement: React.FC = () => {
     alert(`Đã cập nhật thành công điều lệ & quy chế thi cho "${editingRulesExam.title}"!`);
   };
 
-  const subjects = ['Toán học', 'Vật lý', 'Hóa học', 'Sinh học', 'Ngữ văn', 'Tiếng Anh', 'Tin học'];
+  const subjects = Array.from(
+    new Set([
+      ...subjectList.filter((s) => s.status === 'active' || s.name === formData.subject).map((s) => s.name),
+      ...(formData.subject ? [formData.subject] : []),
+    ])
+  );
 
   const filteredExams = exams.filter((e) => {
     const matchesSearch =
@@ -193,7 +201,7 @@ export const ExamManagement: React.FC = () => {
       code: `EXAM-${String(nextNum).padStart(3, '0')}`,
       title: '',
       description: 'Đề thi trắc nghiệm áp dụng công nghệ giám sát chống gian lận đa tầng.',
-      subject: 'Toán học',
+      subject: defaultSubjectName,
       grade: 12,
       durationMinutes: 45,
       totalPoints: 10,
@@ -222,15 +230,8 @@ export const ExamManagement: React.FC = () => {
   const [modalError, setModalError] = useState('');
 
   const handleGenerateExamCode = () => {
-    const subMap: Record<string, string> = {
-      'Toán học': 'TOAN',
-      'Tiếng Anh': 'ANH',
-      'Tin học': 'TIN',
-      'Vật lý': 'LY',
-      'Hóa học': 'HOA',
-      'Sinh học': 'SINH',
-    };
-    const prefix = subMap[formData.subject] || 'DE';
+    const matched = subjectList.find((s) => s.name === formData.subject);
+    const prefix = matched?.code || 'DE';
     const num = exams.length + 1;
     const generated = `${prefix}${formData.grade}-${String(num).padStart(3, '0')}`;
     setFormData((prev) => ({ ...prev, code: generated }));

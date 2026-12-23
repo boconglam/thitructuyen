@@ -9,7 +9,7 @@ import {
   query,
   limit,
 } from 'firebase/firestore';
-import { User, UserPermissions } from '../types';
+import { User, UserPermissions, SubjectItem } from '../types';
 import { db, handleFirestoreError, OperationType } from './firebase';
 
 function clampStr(value: string | undefined, maxLen: number): string {
@@ -282,8 +282,67 @@ export async function deleteUserAndEmailAccountInFirestore(
   }
 }
 
+function buildSubjectPayload(subject: SubjectItem, syncTimestamp?: string) {
+  const payload: Record<string, unknown> = {
+    id: clampStr(subject.id, 128),
+    code: clampStr(subject.code.toUpperCase(), 32),
+    name: clampStr(subject.name, 100),
+    status: subject.status === 'inactive' ? 'inactive' : 'active',
+  };
+  if (subject.department) payload.department = clampStr(subject.department, 100);
+  if (subject.description) payload.description = clampStr(subject.description, 300);
+  if (subject.createdAt) payload.createdAt = clampStr(subject.createdAt, 64);
+  if (syncTimestamp) payload._syncedAt = clampStr(syncTimestamp, 64);
+  return payload;
+}
+
+export async function upsertSubjectInFirestore(subject: SubjectItem): Promise<void> {
+  const docId = clampStr(subject.id, 128);
+  if (!docId) return;
+  const docPath = `subjects/${docId}`;
+  try {
+    await setDoc(doc(db, 'subjects', docId), buildSubjectPayload(subject));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, docPath);
+  }
+}
+
+export async function deleteSubjectInFirestore(subjectId: string): Promise<void> {
+  const docId = clampStr(subjectId, 128);
+  if (!docId) return;
+  const docPath = `subjects/${docId}`;
+  try {
+    await deleteDoc(doc(db, 'subjects', docId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, docPath);
+  }
+}
+
+export async function fetchSubjectsFromFirestore(): Promise<SubjectItem[]> {
+  const colPath = 'subjects';
+  try {
+    const snap = await getDocs(query(collection(db, colPath), limit(250)));
+    return snap.docs.map((d) => {
+      const data = d.data();
+      return {
+        id: String(data.id || d.id),
+        code: String(data.code || ''),
+        name: String(data.name || ''),
+        department: data.department ? String(data.department) : undefined,
+        description: data.description ? String(data.description) : undefined,
+        status: data.status === 'inactive' ? 'inactive' : 'active',
+        createdAt: String(data.createdAt || new Date().toISOString().slice(0, 10)),
+      };
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, colPath);
+    return [];
+  }
+}
+
 export async function uploadStateToFirebase(state: {
   users?: User[];
+  subjects?: SubjectItem[];
   academicYears?: any[];
   classes?: any[];
   students?: any[];
@@ -336,6 +395,17 @@ export async function uploadStateToFirebase(state: {
       }
     }
 
+    if (state.subjects && state.subjects.length > 0) {
+      for (const s of state.subjects) {
+        const docId = clampStr(s.id, 128);
+        if (docId) {
+          await setDoc(doc(db, 'subjects', docId), buildSubjectPayload(s, syncTimestamp), {
+            merge: true,
+          });
+        }
+      }
+    }
+
     // 2. Sync main collections
     const collectionsToSync: Array<{ name: string; items?: any[] }> = [
       { name: 'academicYears', items: state.academicYears },
@@ -367,7 +437,7 @@ export async function uploadStateToFirebase(state: {
 export async function loadStateFromFirebase() {
   try {
     const results: Record<string, any[]> = {};
-    const collectionsToLoad = ['academicYears', 'classes', 'students', 'teachers', 'questions', 'exams', 'attempts', 'auditLogs'];
+    const collectionsToLoad = ['subjects', 'academicYears', 'classes', 'students', 'teachers', 'questions', 'exams', 'attempts', 'auditLogs'];
 
     for (const colName of collectionsToLoad) {
       const snap = await getDocs(query(collection(db, colName), limit(250)));

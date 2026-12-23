@@ -104,6 +104,16 @@ export interface Teacher {
   status: 'active' | 'leave';
 }
 
+export interface SubjectItem {
+  id: string;
+  code: string;
+  name: string;
+  department?: string;
+  description?: string;
+  status: 'active' | 'inactive';
+  createdAt: string;
+}
+
 export type QuestionDifficulty = 'easy' | 'medium' | 'hard' | 'expert';
 export type QuestionType = 'single' | 'multiple' | 'true_false' | 'fill_blank' | 'short_essay';
 
@@ -217,6 +227,7 @@ export type AuditModule =
   | 'CLASS' 
   | 'STUDENT' 
   | 'TEACHER' 
+  | 'SUBJECT'
   | 'ACADEMIC_YEAR' 
   | 'SYSTEM' 
   | 'PROCTORING';

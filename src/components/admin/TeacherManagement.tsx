@@ -20,7 +20,7 @@ import {
 import { exportToExcel } from '../../utils/excelHelper';
 
 export const TeacherManagement: React.FC = () => {
-  const { teachers, classes, users, addTeacher, updateTeacher, deleteTeacher, addUser } = useApp();
+  const { teachers, classes, users, subjects: subjectList, addTeacher, updateTeacher, deleteTeacher, addUser } = useApp();
   const [searchTerm, setSearchTerm] = useState('');
   const [subjectFilter, setSubjectFilter] = useState<string>('all');
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -29,11 +29,14 @@ export const TeacherManagement: React.FC = () => {
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [createEmailAccount, setCreateEmailAccount] = useState(true);
 
+  const defaultSubjectName =
+    subjectList.find((s) => s.status === 'active')?.name || subjectList[0]?.name || 'Toán học';
+
   const [formData, setFormData] = useState({
     teacherCode: '',
     fullName: '',
     gender: 'Nữ' as 'Nam' | 'Nữ',
-    subject: 'Toán học',
+    subject: defaultSubjectName,
     email: '',
     phone: '',
     isHomeroom: false,
@@ -42,7 +45,12 @@ export const TeacherManagement: React.FC = () => {
     status: 'active' as 'active' | 'leave',
   });
 
-  const subjects = ['Toán học', 'Vật lý', 'Hóa học', 'Sinh học', 'Ngữ văn', 'Tiếng Anh', 'Tin học', 'Lịch sử', 'Địa lý', 'GDCD'];
+  const subjects = Array.from(
+    new Set([
+      ...subjectList.filter((s) => s.status === 'active' || s.name === formData.subject).map((s) => s.name),
+      ...(formData.subject ? [formData.subject] : []),
+    ])
+  );
 
   const filteredTeachers = teachers.filter((t) => {
     const matchesSearch =
@@ -62,7 +70,7 @@ export const TeacherManagement: React.FC = () => {
       teacherCode: `GV-${String(nextNum).padStart(3, '0')}`,
       fullName: '',
       gender: 'Nữ',
-      subject: 'Toán học',
+      subject: defaultSubjectName,
       email: '',
       phone: '',
       isHomeroom: false,

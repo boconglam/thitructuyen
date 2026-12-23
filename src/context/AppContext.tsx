@@ -20,6 +20,7 @@ import {
   UserPermissions,
   RankingRuleConfig,
   PublishedRankingSnapshot,
+  SubjectItem,
 } from '../types';
 import {
   initialUsers,
@@ -36,6 +37,7 @@ import {
   initialMoodleConfig,
   initialRankingRules,
   initialPublishedRankings,
+  initialSubjects,
 } from '../data/initialData';
 import { calculateContestRankings } from '../utils/rankingEngine';
 import {
@@ -47,6 +49,8 @@ import {
   markPrecreatedEmailVerifiedInFirestore,
   upsertUserAndEmailAccountInFirestore,
   deleteUserAndEmailAccountInFirestore,
+  upsertSubjectInFirestore,
+  deleteSubjectInFirestore,
   buildDefaultPermissions,
 } from '../firebase/firestoreService';
 import {
@@ -134,6 +138,18 @@ interface AppContextType {
   updateTeacher: (id: string, updates: Partial<Teacher>) => void;
   deleteTeacher: (id: string) => void;
   bulkAddTeachers: (teachers: Omit<Teacher, 'id'>[]) => void;
+
+  // Subjects
+  subjects: SubjectItem[];
+  addSubject: (
+    subject: Omit<SubjectItem, 'id' | 'createdAt'>
+  ) => { success: boolean; message: string; subject?: SubjectItem };
+  updateSubject: (
+    id: string,
+    updates: Partial<Omit<SubjectItem, 'id' | 'createdAt'>>
+  ) => { success: boolean; message: string };
+  deleteSubject: (id: string) => void;
+  bulkDeleteSubjects: (subjectIds: string[]) => void;
 
   // Students
   students: Student[];
@@ -287,6 +303,17 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     return saved ? JSON.parse(saved) : initialTeachers;
   });
 
+  const [subjects, setSubjects] = useState<SubjectItem[]>(() => {
+    const saved = localStorage.getItem(`${STORAGE_KEY}_subjects`);
+    if (!saved) return initialSubjects;
+    try {
+      const parsed = JSON.parse(saved);
+      return Array.isArray(parsed) && parsed.length > 0 ? parsed : initialSubjects;
+    } catch {
+      return initialSubjects;
+    }
+  });
+
   const [students, setStudents] = useState<Student[]>(() => {
     const saved = localStorage.getItem(`${STORAGE_KEY}_students`);
     return saved ? JSON.parse(saved) : initialStudents;
@@ -357,6 +384,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     try {
       const res = await uploadStateToFirebase({
         users,
+        subjects,
         academicYears,
         classes,
         teachers,
@@ -397,6 +425,9 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   useEffect(() => {
     localStorage.setItem(`${STORAGE_KEY}_teachers`, JSON.stringify(teachers));
   }, [teachers]);
+  useEffect(() => {
+    localStorage.setItem(`${STORAGE_KEY}_subjects`, JSON.stringify(subjects));
+  }, [subjects]);
   useEffect(() => {
     localStorage.setItem(`${STORAGE_KEY}_students`, JSON.stringify(students));
   }, [students]);
@@ -1006,6 +1037,144 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     );
     const target = academicYears.find((y) => y.id === id);
     logAction('UPDATE', 'ACADEMIC_YEAR', `Đặt năm học hiện tại: ${target?.name}`);
+  };
+
+  // Subjects
+  const addSubject = (
+    subjectData: Omit<SubjectItem, 'id' | 'createdAt'>
+  ): { success: boolean; message: string; subject?: SubjectItem } => {
+    const cleanCode = subjectData.code.trim().toUpperCase();
+    const cleanName = subjectData.name.trim();
+    if (!cleanCode || !cleanName) {
+      return { success: false, message: 'Vui lòng nhập đầy đủ Mã môn học và Tên môn học.' };
+    }
+    const duplicateCode = subjects.some(
+      (s) => s.code.trim().toUpperCase() === cleanCode
+    );
+    if (duplicateCode) {
+      return { success: false, message: `Mã môn học "${cleanCode}" đã tồn tại.` };
+    }
+    const duplicateName = subjects.some(
+      (s) => s.name.trim().toLowerCase() === cleanName.toLowerCase()
+    );
+    if (duplicateName) {
+      return { success: false, message: `Tên môn học "${cleanName}" đã tồn tại.` };
+    }
+
+    const newSubject: SubjectItem = {
+      id: `sub-${Date.now()}`,
+      code: cleanCode,
+      name: cleanName,
+      department: subjectData.department?.trim() || undefined,
+      description: subjectData.description?.trim() || undefined,
+      status: subjectData.status === 'inactive' ? 'inactive' : 'active',
+      createdAt: new Date().toISOString().slice(0, 10),
+    };
+
+    setSubjects((prev) => [newSubject, ...prev]);
+    if (auth.currentUser) {
+      void upsertSubjectInFirestore(newSubject).catch((err) =>
+        console.warn('Firestore addSubject sync warning:', err)
+      );
+    }
+    logAction('CREATE', 'SUBJECT', `Thêm môn học mới: ${newSubject.name} (${newSubject.code})`);
+    return { success: true, message: `Đã thêm môn học "${newSubject.name}" thành công.`, subject: newSubject };
+  };
+
+  const updateSubject = (
+    id: string,
+    updates: Partial<Omit<SubjectItem, 'id' | 'createdAt'>>
+  ): { success: boolean; message: string } => {
+    const existing = subjects.find((s) => s.id === id);
+    if (!existing) {
+      return { success: false, message: 'Không tìm thấy môn học cần cập nhật.' };
+    }
+    const nextCode = (updates.code ?? existing.code).trim().toUpperCase();
+    const nextName = (updates.name ?? existing.name).trim();
+    if (!nextCode || !nextName) {
+      return { success: false, message: 'Mã môn học và Tên môn học không được để trống.' };
+    }
+    const duplicateCode = subjects.some(
+      (s) => s.id !== id && s.code.trim().toUpperCase() === nextCode
+    );
+    if (duplicateCode) {
+      return { success: false, message: `Mã môn học "${nextCode}" đã được sử dụng bởi môn khác.` };
+    }
+    const duplicateName = subjects.some(
+      (s) => s.id !== id && s.name.trim().toLowerCase() === nextName.toLowerCase()
+    );
+    if (duplicateName) {
+      return { success: false, message: `Tên môn học "${nextName}" đã tồn tại trong danh mục.` };
+    }
+
+    const updatedSubject: SubjectItem = {
+      ...existing,
+      ...updates,
+      code: nextCode,
+      name: nextName,
+      department:
+        updates.department !== undefined
+          ? updates.department.trim() || undefined
+          : existing.department,
+      description:
+        updates.description !== undefined
+          ? updates.description.trim() || undefined
+          : existing.description,
+    };
+
+    setSubjects((prev) => prev.map((s) => (s.id === id ? updatedSubject : s)));
+
+    // Cascade subject rename to linked records so nothing becomes orphaned
+    if (existing.name !== nextName) {
+      setTeachers((prev) =>
+        prev.map((t) => (t.subject === existing.name ? { ...t, subject: nextName } : t))
+      );
+      setQuestions((prev) =>
+        prev.map((q) => (q.subject === existing.name ? { ...q, subject: nextName } : q))
+      );
+      setExams((prev) =>
+        prev.map((ex) => (ex.subject === existing.name ? { ...ex, subject: nextName } : ex))
+      );
+      setStudyTopics((prev) =>
+        prev.map((tp) => (tp.subject === existing.name ? { ...tp, subject: nextName } : tp))
+      );
+      setUsers((prev) =>
+        prev.map((u) => (u.subject === existing.name ? { ...u, subject: nextName } : u))
+      );
+    }
+
+    if (auth.currentUser) {
+      void upsertSubjectInFirestore(updatedSubject).catch((err) =>
+        console.warn('Firestore updateSubject sync warning:', err)
+      );
+    }
+    logAction('UPDATE', 'SUBJECT', `Cập nhật môn học: ${updatedSubject.name} (${updatedSubject.code})`);
+    return { success: true, message: `Đã cập nhật môn học "${updatedSubject.name}".` };
+  };
+
+  const deleteSubject = (id: string) => {
+    const target = subjects.find((s) => s.id === id);
+    if (!target) return;
+    setSubjects((prev) => prev.filter((s) => s.id !== id));
+    if (auth.currentUser) {
+      void deleteSubjectInFirestore(id).catch((err) =>
+        console.warn('Firestore deleteSubject sync warning:', err)
+      );
+    }
+    logAction('DELETE', 'SUBJECT', `Xóa môn học: ${target.name} (${target.code})`);
+  };
+
+  const bulkDeleteSubjects = (subjectIds: string[]) => {
+    if (!subjectIds.length) return;
+    setSubjects((prev) => prev.filter((s) => !subjectIds.includes(s.id)));
+    if (auth.currentUser) {
+      subjectIds.forEach((sid) => {
+        void deleteSubjectInFirestore(sid).catch((err) =>
+          console.warn('Firestore bulkDeleteSubjects sync warning:', err)
+        );
+      });
+    }
+    logAction('DELETE', 'SUBJECT', `Xóa hàng loạt ${subjectIds.length} môn học.`);
   };
 
   // Classes
@@ -1802,6 +1971,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         academicYears,
         classes,
         teachers,
+        subjects,
         students,
         users,
         questions,
@@ -1848,6 +2018,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       if (data.academicYears) setAcademicYears(data.academicYears);
       if (data.classes) setClasses(data.classes);
       if (data.teachers) setTeachers(data.teachers);
+      if (data.subjects) setSubjects(data.subjects);
       if (data.students) setStudents(data.students);
       if (data.questions) setQuestions(data.questions);
       if (data.exams) setExams(data.exams);
@@ -1876,6 +2047,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     setAcademicYears(initialAcademicYears);
     setClasses(initialClasses);
     setTeachers(initialTeachers);
+    setSubjects(initialSubjects);
     setStudents(initialStudents);
     setQuestions(initialQuestions);
     setExams(initialExams);
@@ -1931,6 +2103,11 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         updateTeacher,
         deleteTeacher,
         bulkAddTeachers,
+        subjects,
+        addSubject,
+        updateSubject,
+        deleteSubject,
+        bulkDeleteSubjects,
         students,
         addStudent,
         updateStudent,

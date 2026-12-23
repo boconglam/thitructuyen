@@ -133,6 +133,21 @@
       },
       "required": ["id", "teacherCode", "fullName", "subject"]
     },
+    "Subject": {
+      "title": "Subject",
+      "description": "Danh mục môn học trong hệ thống thi trực tuyến",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "code": { "type": "string", "maxLength": 32 },
+        "name": { "type": "string", "maxLength": 100 },
+        "department": { "type": "string", "maxLength": 100 },
+        "description": { "type": "string", "maxLength": 300 },
+        "status": { "type": "string", "enum": ["active", "inactive"] },
+        "createdAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "code", "name", "status"]
+    },
     "Question": {
       "title": "Question",
       "description": "Câu hỏi ngân hàng đề thi",
@@ -235,6 +250,10 @@
     "/teachers/{teacherId}": {
       "schema": { "$ref": "#/entities/Teacher" },
       "description": "Danh sách giáo viên bộ môn"
+    },
+    "/subjects/{subjectId}": {
+      "schema": { "$ref": "#/entities/Subject" },
+      "description": "Danh mục môn học được quản trị viên cấu hình"
     },
     "/questions/{questionId}": {
       "schema": { "$ref": "#/entities/Question" },
