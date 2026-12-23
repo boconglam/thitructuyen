@@ -65,9 +65,9 @@ export function calculateContestRankings({
   const selectedExams = exams.filter((e) => examIds.includes(e.id));
   const selectedExamMap = new Map(selectedExams.map((e) => [e.id, e]));
 
-  // Only valid submitted attempts for selected exams count toward rankings
+  // Only valid submitted/timeout attempts for selected exams count toward rankings
   const validAttempts = attempts.filter(
-    (a) => examIds.includes(a.examId) && a.status === 'submitted'
+    (a) => examIds.includes(a.examId) && (a.status === 'submitted' || a.status === 'timeout')
   );
 
   // 1. Aggregate per-student across selected contest(s)

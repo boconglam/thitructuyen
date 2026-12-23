@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { useApp } from '../../context/AppContext';
 import { Question } from '../../types';
 import {
@@ -38,6 +38,9 @@ export const SecureExamRoom: React.FC = () => {
 
   // Camera stream
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const cameraStreamRef = useRef<MediaStream | null>(null);
+  const examStepRef = useRef<'pre_check' | 'taking' | 'result'>(examStep);
+  examStepRef.current = examStep;
   const [hasCameraPermission, setHasCameraPermission] = useState(false);
   const [cameraError, setCameraError] = useState(false);
 
@@ -50,6 +53,7 @@ export const SecureExamRoom: React.FC = () => {
 
   // Violation alert banner popup
   const [latestWarning, setLatestWarning] = useState<string | null>(null);
+  const lastProctorNotesRef = useRef<string | undefined>(activeAttempt?.proctorNotes);
 
   // Submit confirmation modal
   const [isSubmitModalOpen, setIsSubmitModalOpen] = useState(false);
@@ -61,6 +65,42 @@ export const SecureExamRoom: React.FC = () => {
   // Filter questions for this exam
   const examQuestions = questions.filter((q) => activeExam?.questionIds.includes(q.id));
 
+  const stopCamera = useCallback(() => {
+    if (cameraStreamRef.current) {
+      cameraStreamRef.current.getTracks().forEach((track) => {
+        try {
+          track.stop();
+        } catch {
+          // Ignore track stop errors
+        }
+      });
+      cameraStreamRef.current = null;
+    }
+    if (videoRef.current) {
+      const elStream = videoRef.current.srcObject as MediaStream | null;
+      if (elStream) {
+        elStream.getTracks().forEach((track) => {
+          try {
+            track.stop();
+          } catch {
+            // Ignore track stop errors
+          }
+        });
+      }
+      videoRef.current.srcObject = null;
+    }
+    setHasCameraPermission(false);
+  }, []);
+
+  const attachStreamToVideo = useCallback(() => {
+    if (videoRef.current && cameraStreamRef.current) {
+      if (videoRef.current.srcObject !== cameraStreamRef.current) {
+        videoRef.current.srcObject = cameraStreamRef.current;
+      }
+      videoRef.current.play().catch(() => {});
+    }
+  }, []);
+
   // Initialize timer
   useEffect(() => {
     if (activeExam) {
@@ -68,32 +108,65 @@ export const SecureExamRoom: React.FC = () => {
     }
   }, [activeExam]);
 
-  // Request camera on pre-check
+  // Manage camera lifecycle across pre_check -> taking -> result
   useEffect(() => {
-    if (examStep === 'pre_check') {
-      navigator.mediaDevices
-        ?.getUserMedia({ video: true, audio: false })
-        .then((stream) => {
-          setHasCameraPermission(true);
-          if (videoRef.current) {
-            videoRef.current.srcObject = stream;
-          }
-        })
-        .catch(() => {
-          setCameraError(true);
-        });
+    if (examStep === 'result') {
+      stopCamera();
+      if (document.fullscreenElement) {
+        document.exitFullscreen().catch(() => {});
+      }
+      return;
     }
-  }, [examStep]);
 
-  // Stop camera when unmounting
-  useEffect(() => {
+    if (cameraStreamRef.current) {
+      attachStreamToVideo();
+      return;
+    }
+
+    let isAborted = false;
+    navigator.mediaDevices
+      ?.getUserMedia({ video: true, audio: false })
+      .then((stream) => {
+        if (isAborted || examStepRef.current === 'result') {
+          stream.getTracks().forEach((track) => {
+            try {
+              track.stop();
+            } catch {
+              // Ignore
+            }
+          });
+          return;
+        }
+        cameraStreamRef.current = stream;
+        setCameraError(false);
+        setHasCameraPermission(true);
+        if (videoRef.current) {
+          videoRef.current.srcObject = stream;
+          videoRef.current.play().catch(() => {});
+        }
+      })
+      .catch(() => {
+        if (!isAborted) {
+          setCameraError(true);
+        }
+      });
+
     return () => {
-      if (videoRef.current && videoRef.current.srcObject) {
-        const stream = videoRef.current.srcObject as MediaStream;
-        stream.getTracks().forEach((track) => track.stop());
+      if (examStepRef.current === 'result') {
+        isAborted = true;
       }
     };
-  }, []);
+  }, [examStep, attachStreamToVideo, stopCamera]);
+
+  // Ensure camera and fullscreen always release when component unmounts
+  useEffect(() => {
+    return () => {
+      stopCamera();
+      if (document.fullscreenElement) {
+        document.exitFullscreen().catch(() => {});
+      }
+    };
+  }, [stopCamera]);
 
   // Timer countdown
   useEffect(() => {
@@ -103,8 +176,12 @@ export const SecureExamRoom: React.FC = () => {
       setTimeLeft((prev) => {
         if (prev <= 1) {
           clearInterval(timer);
+          stopCamera();
           submitExam(true);
           setExamStep('result');
+          if (document.fullscreenElement) {
+            document.exitFullscreen().catch(() => {});
+          }
           return 0;
         }
         return prev - 1;
@@ -112,7 +189,7 @@ export const SecureExamRoom: React.FC = () => {
     }, 1000);
 
     return () => clearInterval(timer);
-  }, [examStep]);
+  }, [examStep, stopCamera]);
 
   // Anti-Cheat Event Listeners (Security Engine)
   useEffect(() => {
@@ -193,12 +270,32 @@ export const SecureExamRoom: React.FC = () => {
     };
   }, [examStep, activeExam]);
 
-  // Check if disqualified by system
+  // Check if disqualified or finalized remotely by system/proctor
   useEffect(() => {
-    if (activeAttempt?.status === 'disqualified') {
+    if (
+      activeAttempt?.status === 'disqualified' ||
+      activeAttempt?.status === 'submitted' ||
+      activeAttempt?.status === 'timeout'
+    ) {
+      stopCamera();
       setExamStep('result');
+      if (document.fullscreenElement) {
+        document.exitFullscreen().catch(() => {});
+      }
     }
-  }, [activeAttempt?.status]);
+  }, [activeAttempt?.status, stopCamera]);
+
+  // Show live warning banner when proctor sends remote warning
+  useEffect(() => {
+    const notes = activeAttempt?.proctorNotes;
+    if (notes && notes !== lastProctorNotesRef.current) {
+      lastProctorNotesRef.current = notes;
+      if (examStep === 'taking' && notes.includes('Cảnh cáo:')) {
+        const latestPart = notes.split(' | ').pop() || notes;
+        setLatestWarning(`Thông báo từ Giám thị: ${latestPart.replace(/^Cảnh cáo:\s*/, '')}`);
+      }
+    }
+  }, [activeAttempt?.proctorNotes, examStep]);
 
   // Trigger celebration confetti if score is high on result
   useEffect(() => {
@@ -244,11 +341,20 @@ export const SecureExamRoom: React.FC = () => {
 
   const handleFinalSubmit = () => {
     setIsSubmitModalOpen(false);
+    stopCamera();
     submitExam(false);
     setExamStep('result');
     if (document.fullscreenElement) {
       document.exitFullscreen().catch(() => {});
     }
+  };
+
+  const handleExitExam = () => {
+    stopCamera();
+    if (document.fullscreenElement) {
+      document.exitFullscreen().catch(() => {});
+    }
+    cancelActiveExam();
   };
 
   const currentQ = examQuestions[currentQIndex];
@@ -349,7 +455,7 @@ export const SecureExamRoom: React.FC = () => {
 
           <div className="flex items-center justify-between gap-4">
             <button
-              onClick={cancelActiveExam}
+              onClick={handleExitExam}
               className="px-5 py-2.5 text-sm font-semibold text-slate-600 hover:bg-slate-100 rounded-xl cursor-pointer"
             >
               Thoát ra ngoài
@@ -455,6 +561,13 @@ export const SecureExamRoom: React.FC = () => {
               </span>
             </div>
 
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-1">
+              <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-slate-600">
+                <Camera className="w-3.5 h-3.5 text-slate-500" />
+                Camera giám sát đã tự động tắt
+              </span>
+            </div>
+
             {activeAttempt.violations.length === 0 ? (
               <p className="text-emerald-700 font-medium flex items-center gap-1.5">
                 <CheckCircle2 className="w-4 h-4 text-emerald-600" />
@@ -483,7 +596,7 @@ export const SecureExamRoom: React.FC = () => {
               </button>
             )}
             <button
-              onClick={cancelActiveExam}
+              onClick={handleExitExam}
               className="flex items-center gap-2 px-6 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-bold shadow-md cursor-pointer"
             >
               Quay về Trang chủ

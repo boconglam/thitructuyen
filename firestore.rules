@@ -182,6 +182,40 @@ service cloud.firestore {
         && (!('_syncedAt' in data) || (data._syncedAt is string && data._syncedAt.size() <= 64));
     }
 
+    function isValidAttemptDoc(data) {
+      return data.keys().hasAll([
+          'id', 'examId', 'examTitle', 'studentId', 'studentName',
+          'studentCode', 'className', 'startTime', 'status',
+          'score', 'totalScore', 'passed', 'answers', 'violations'
+        ])
+        && data.keys().hasOnly([
+          'id', 'examId', 'examTitle', 'studentId', 'studentName',
+          'studentCode', 'className', 'startTime', 'submitTime', 'status',
+          'score', 'totalScore', 'passed', 'answers', 'violations',
+          'proctorNotes', 'gradedBy', 'feedback', 'webcamSnapshotUrl', '_syncedAt'
+        ])
+        && isValidId(data.id)
+        && isValidId(data.examId)
+        && data.examTitle is string && data.examTitle.size() >= 1 && data.examTitle.size() <= 300
+        && isValidId(data.studentId)
+        && data.studentName is string && data.studentName.size() >= 1 && data.studentName.size() <= 160
+        && data.studentCode is string && data.studentCode.size() >= 1 && data.studentCode.size() <= 64
+        && data.className is string && data.className.size() >= 1 && data.className.size() <= 64
+        && data.startTime is string && data.startTime.size() >= 1 && data.startTime.size() <= 64
+        && data.status in ['in_progress', 'submitted', 'disqualified', 'timeout']
+        && data.score is number && data.score >= 0 && data.score <= 1000
+        && data.totalScore is number && data.totalScore >= 0 && data.totalScore <= 1000
+        && data.passed is bool
+        && data.answers is map
+        && data.violations is list && data.violations.size() <= 200
+        && (!('submitTime' in data) || (data.submitTime is string && data.submitTime.size() <= 64))
+        && (!('proctorNotes' in data) || (data.proctorNotes is string && data.proctorNotes.size() <= 1000))
+        && (!('gradedBy' in data) || (data.gradedBy is string && data.gradedBy.size() <= 160))
+        && (!('feedback' in data) || (data.feedback is string && data.feedback.size() <= 1000))
+        && (!('webcamSnapshotUrl' in data) || (data.webcamSnapshotUrl is string && data.webcamSnapshotUrl.size() <= 1000))
+        && (!('_syncedAt' in data) || (data._syncedAt is string && data._syncedAt.size() <= 64));
+    }
+
     // ==================== COLLECTION RULES ====================
     match /admins/{uid} {
       allow get: if isValidId(uid) && isSignedInVerified() && (request.auth.uid == uid || isSuperAdmin());
@@ -274,12 +308,14 @@ service cloud.firestore {
     }
 
     match /academicYears/{yearId} {
-      allow read: if isApprovedTeacher();
+      allow get: if isValidId(yearId) && (isApprovedTeacher() || (resource.data.id is string && resource.data.code is string));
+      allow list: if isApprovedTeacher() || (resource.data.id is string && resource.data.code is string);
       allow create, update, delete: if isValidId(yearId) && isAdmin();
     }
 
     match /classes/{classId} {
-      allow read: if isApprovedTeacher();
+      allow get: if isValidId(classId) && (isApprovedTeacher() || (resource.data.id is string && resource.data.name is string));
+      allow list: if isApprovedTeacher() || (resource.data.id is string && resource.data.name is string);
       allow create, update, delete: if isValidId(classId) && isApprovedTeacher();
     }
 
@@ -294,26 +330,45 @@ service cloud.firestore {
     }
 
     match /subjects/{subjectId} {
-      allow get: if isValidId(subjectId) && isApprovedTeacher();
-      allow list: if isApprovedTeacher();
+      allow get: if isValidId(subjectId) && (isApprovedTeacher() || resource.data.status == 'active');
+      allow list: if isApprovedTeacher() || resource.data.status == 'active';
       allow create: if isValidId(subjectId) && isAdmin() && isValidSubjectDoc(incoming()) && incoming().id == subjectId;
       allow update: if isValidId(subjectId) && isAdmin() && isValidSubjectDoc(incoming()) && incoming().id == existing().id;
       allow delete: if isValidId(subjectId) && isAdmin();
     }
 
     match /questions/{questionId} {
-      allow read: if isApprovedTeacher();
+      allow get: if isValidId(questionId) && (isApprovedTeacher() || (resource.data.id is string && resource.data.content is string));
+      allow list: if isApprovedTeacher() || (resource.data.id is string && resource.data.content is string);
       allow create, update, delete: if isValidId(questionId) && isApprovedTeacher();
     }
 
     match /exams/{examId} {
-      allow read: if isApprovedTeacher();
+      allow get: if isValidId(examId) && (isApprovedTeacher() || resource.data.status in ['ongoing', 'scheduled', 'completed']);
+      allow list: if isApprovedTeacher() || resource.data.status in ['ongoing', 'scheduled', 'completed'];
       allow create, update, delete: if isValidId(examId) && isApprovedTeacher();
     }
 
     match /attempts/{attemptId} {
-      allow read: if isApprovedTeacher();
-      allow create, update, delete: if isValidId(attemptId) && isApprovedTeacher();
+      allow get: if isValidId(attemptId) && (isApprovedTeacher() || (existing().studentId is string && existing().examId is string));
+      allow list: if isApprovedTeacher() || (resource.data.studentId is string && resource.data.examId is string);
+      allow create: if isValidId(attemptId)
+        && isValidAttemptDoc(incoming())
+        && incoming().id == attemptId
+        && (isApprovedTeacher() || incoming().status in ['in_progress', 'submitted', 'timeout', 'disqualified']);
+      allow update: if isValidId(attemptId)
+        && isValidAttemptDoc(incoming())
+        && (
+          isApprovedTeacher()
+          || (
+            incoming().id == existing().id
+            && incoming().examId == existing().examId
+            && incoming().studentId == existing().studentId
+            && existing().status == 'in_progress'
+            && incoming().status in ['in_progress', 'submitted', 'timeout', 'disqualified']
+          )
+        );
+      allow delete: if isValidId(attemptId) && isApprovedTeacher();
     }
 
     match /studyTopics/{topicId} {

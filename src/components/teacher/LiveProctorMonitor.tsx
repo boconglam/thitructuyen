@@ -11,9 +11,10 @@ import {
   CheckCircle2,
   Clock,
   Radio,
-  Maximize2,
   Search,
-  Filter,
+  VideoOff,
+  Award,
+  X,
 } from 'lucide-react';
 
 export const LiveProctorMonitor: React.FC = () => {
@@ -21,35 +22,54 @@ export const LiveProctorMonitor: React.FC = () => {
   const [selectedAttempt, setSelectedAttempt] = useState<ExamAttempt | null>(null);
   const [warningMessage, setWarningMessage] = useState('');
   const [isWarnModalOpen, setIsWarnModalOpen] = useState(false);
+  const [disqualifyTarget, setDisqualifyTarget] = useState<ExamAttempt | null>(null);
+  const [disqualifyReason, setDisqualifyReason] = useState('');
+  const [actionNotice, setActionNotice] = useState<{ type: 'success' | 'danger'; text: string } | null>(null);
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState<string>('all');
 
-  // Filter attempts
-  const filteredAttempts = attempts.filter((a) => {
-    const matchesSearch =
-      a.studentName.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      a.studentCode.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      a.className.toLowerCase().includes(searchTerm.toLowerCase());
-    const matchesStatus = statusFilter === 'all' || a.status === statusFilter;
-    return matchesSearch && matchesStatus;
-  });
+  // Filter attempts (live in_progress first, then newest startTime)
+  const filteredAttempts = attempts
+    .filter((a) => {
+      const matchesSearch =
+        a.studentName.toLowerCase().includes(searchTerm.toLowerCase()) ||
+        a.studentCode.toLowerCase().includes(searchTerm.toLowerCase()) ||
+        a.className.toLowerCase().includes(searchTerm.toLowerCase());
+      const matchesStatus =
+        statusFilter === 'all' ||
+        (statusFilter === 'submitted'
+          ? a.status === 'submitted' || a.status === 'timeout'
+          : a.status === statusFilter);
+      return matchesSearch && matchesStatus;
+    })
+    .sort((a, b) => {
+      if (a.status === 'in_progress' && b.status !== 'in_progress') return -1;
+      if (a.status !== 'in_progress' && b.status === 'in_progress') return 1;
+      return String(b.startTime || '').localeCompare(String(a.startTime || ''));
+    });
 
   const handleSendWarning = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!selectedAttempt || !warningMessage) return;
-    warnStudent(selectedAttempt.id, warningMessage);
+    if (!selectedAttempt || !warningMessage.trim()) return;
+    warnStudent(selectedAttempt.id, warningMessage.trim());
+    setActionNotice({
+      type: 'success',
+      text: `Đã truyền tín hiệu cảnh báo đến màn hình thí sinh ${selectedAttempt.studentName}.`,
+    });
     setIsWarnModalOpen(false);
     setWarningMessage('');
-    alert(`Đã truyền tín hiệu cảnh báo đến màn hình thí sinh ${selectedAttempt.studentName}!`);
   };
 
-  const handleDisqualify = (attempt: ExamAttempt) => {
-    const reason = prompt(
-      `Xác nhận đình chỉ thi thí sinh ${attempt.studentName} (${attempt.studentCode})? Nhập lý do:`
-    );
-    if (reason) {
-      disqualifyStudent(attempt.id, reason);
-    }
+  const handleConfirmDisqualify = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!disqualifyTarget || !disqualifyReason.trim()) return;
+    disqualifyStudent(disqualifyTarget.id, disqualifyReason.trim());
+    setActionNotice({
+      type: 'danger',
+      text: `Đã đình chỉ bài thi của thí sinh ${disqualifyTarget.studentName} (${disqualifyTarget.studentCode}).`,
+    });
+    setDisqualifyTarget(null);
+    setDisqualifyReason('');
   };
 
   return (
@@ -88,6 +108,26 @@ export const LiveProctorMonitor: React.FC = () => {
         </div>
       </div>
 
+      {/* Inline action feedback banner */}
+      {actionNotice && (
+        <div
+          className={`flex items-center justify-between gap-3 px-4 py-3 rounded-xl border text-xs font-semibold ${
+            actionNotice.type === 'danger'
+              ? 'bg-rose-50 border-rose-200 text-rose-800'
+              : 'bg-emerald-50 border-emerald-200 text-emerald-800'
+          }`}
+        >
+          <span>{actionNotice.text}</span>
+          <button
+            type="button"
+            onClick={() => setActionNotice(null)}
+            className="p-1 rounded-lg hover:bg-black/5 cursor-pointer"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
+
       {/* Filter and Search */}
       <div className="flex flex-col sm:flex-row gap-3">
         <div className="relative flex-1">
@@ -117,7 +157,10 @@ export const LiveProctorMonitor: React.FC = () => {
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
         {filteredAttempts.map((attempt) => {
           const violationCount = attempt.violations.length;
-          const isDanger = attempt.status === 'disqualified' || violationCount >= 3;
+          const isFinished = attempt.status === 'submitted' || attempt.status === 'timeout';
+          const isDisqualified = attempt.status === 'disqualified';
+          const isLive = attempt.status === 'in_progress';
+          const isDanger = isDisqualified || violationCount >= 3;
           const isWarning = violationCount > 0 && !isDanger;
 
           return (
@@ -132,31 +175,56 @@ export const LiveProctorMonitor: React.FC = () => {
               }`}
             >
               <div>
-                {/* Simulated Webcam Feeds Container */}
+                {/* Webcam Feeds Container */}
                 <div className="relative aspect-video bg-slate-900 flex items-center justify-center overflow-hidden">
-                  {/* Subtle video scanline & watermark overlay */}
                   <div className="absolute inset-0 bg-linear-to-b from-transparent via-emerald-500/5 to-transparent pointer-events-none"></div>
 
                   <div className="text-center p-4">
                     <div className="w-16 h-16 rounded-full bg-slate-800 border-2 border-slate-700 flex items-center justify-center mx-auto mb-2 text-slate-300 font-bold text-lg">
                       {attempt.studentName.slice(-1)}
                     </div>
-                    <div className="text-xs text-emerald-400 font-mono flex items-center justify-center gap-1.5">
-                      <Radio className="w-3.5 h-3.5 animate-pulse text-emerald-400" />
-                      LIVE FEED • 1080p
-                    </div>
+                    {isLive ? (
+                      <div className="text-xs text-emerald-400 font-mono flex items-center justify-center gap-1.5">
+                        <Radio className="w-3.5 h-3.5 animate-pulse text-emerald-400" />
+                        LIVE FEED • ĐANG THI
+                      </div>
+                    ) : isFinished ? (
+                      <div className="text-xs text-sky-300 font-mono flex items-center justify-center gap-1.5">
+                        <VideoOff className="w-3.5 h-3.5 text-slate-400" />
+                        ĐÃ NỘP BÀI • CAMERA ĐÃ TẮT
+                      </div>
+                    ) : (
+                      <div className="text-xs text-rose-400 font-mono flex items-center justify-center gap-1.5">
+                        <VideoOff className="w-3.5 h-3.5 text-rose-400" />
+                        ĐÌNH CHỈ • CAMERA ĐÃ TẮT
+                      </div>
+                    )}
                   </div>
 
                   {/* Top overlay badge */}
                   <div className="absolute top-2.5 left-2.5 flex items-center gap-1.5 px-2 py-0.5 rounded bg-black/60 backdrop-blur-xs text-[11px] font-mono text-white">
-                    <span className="w-1.5 h-1.5 rounded-full bg-rose-500 animate-ping"></span>
-                    REC • {attempt.className}
+                    {isLive ? (
+                      <>
+                        <span className="w-1.5 h-1.5 rounded-full bg-rose-500 animate-ping"></span>
+                        <span>REC • {attempt.className}</span>
+                      </>
+                    ) : (
+                      <>
+                        <Award className="w-3 h-3 text-amber-400" />
+                        <span>{attempt.score}/{attempt.totalScore}đ • {attempt.className}</span>
+                      </>
+                    )}
                   </div>
 
                   <div className="absolute top-2.5 right-2.5">
-                    {attempt.status === 'disqualified' ? (
+                    {isDisqualified ? (
                       <span className="px-2 py-0.5 rounded text-[11px] font-bold bg-rose-600 text-white shadow-xs">
                         ĐÃ ĐÌNH CHỈ
+                      </span>
+                    ) : isFinished ? (
+                      <span className="px-2 py-0.5 rounded text-[11px] font-bold bg-indigo-600 text-white flex items-center gap-1 shadow-xs">
+                        <CheckCircle2 className="w-3 h-3" />
+                        ĐÃ NỘP BÀI
                       </span>
                     ) : violationCount > 0 ? (
                       <span className="px-2 py-0.5 rounded text-[11px] font-bold bg-amber-500 text-white flex items-center gap-1 shadow-xs">
@@ -173,7 +241,7 @@ export const LiveProctorMonitor: React.FC = () => {
 
                   {/* Watermark bar on video */}
                   <div className="absolute bottom-1 inset-x-2 text-[10px] text-slate-400 font-mono truncate bg-black/40 px-1.5 py-0.5 rounded">
-                    ID: {attempt.studentCode} • IP: 113.161.42.x
+                    ID: {attempt.studentCode} • Đã trả lời: {Object.keys(attempt.answers || {}).length} câu
                   </div>
                 </div>
 
@@ -227,7 +295,7 @@ export const LiveProctorMonitor: React.FC = () => {
                     setSelectedAttempt(attempt);
                     setIsWarnModalOpen(true);
                   }}
-                  disabled={attempt.status === 'disqualified'}
+                  disabled={attempt.status !== 'in_progress'}
                   className="flex-1 flex items-center justify-center gap-1.5 py-1.5 px-2 rounded-lg text-xs font-semibold bg-amber-500 hover:bg-amber-600 text-white transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed shadow-xs"
                 >
                   <Send className="w-3 h-3" />
@@ -235,8 +303,11 @@ export const LiveProctorMonitor: React.FC = () => {
                 </button>
 
                 <button
-                  onClick={() => handleDisqualify(attempt)}
-                  disabled={attempt.status === 'disqualified'}
+                  onClick={() => {
+                    setDisqualifyTarget(attempt);
+                    setDisqualifyReason('');
+                  }}
+                  disabled={attempt.status !== 'in_progress'}
                   className="flex items-center justify-center gap-1.5 py-1.5 px-2.5 rounded-lg text-xs font-semibold bg-rose-600 hover:bg-rose-700 text-white transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed shadow-xs"
                   title="Đình chỉ thi ngay lập tức"
                 >
@@ -310,6 +381,73 @@ export const LiveProctorMonitor: React.FC = () => {
                   className="px-5 py-2 text-sm font-semibold text-white bg-amber-600 hover:bg-amber-700 rounded-lg shadow-xs cursor-pointer"
                 >
                   Phát cảnh báo ngay
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Disqualify Confirmation Modal */}
+      {disqualifyTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-xs p-4">
+          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-xl border border-slate-100">
+            <h3 className="text-lg font-bold text-slate-900 mb-2 flex items-center gap-2">
+              <UserX className="w-5 h-5 text-rose-600" />
+              Xác nhận đình chỉ bài thi
+            </h3>
+            <p className="text-xs text-slate-500 mb-4">
+              Thí sinh: <strong className="text-slate-800">{disqualifyTarget.studentName}</strong> ({disqualifyTarget.studentCode})
+            </p>
+
+            <form onSubmit={handleConfirmDisqualify} className="space-y-4">
+              <div>
+                <label className="block text-xs font-semibold uppercase tracking-wider text-slate-600 mb-1">
+                  Lý do đình chỉ:
+                </label>
+                <div className="space-y-1.5 mb-3">
+                  {[
+                    'Chuyển tab hoặc sử dụng tài liệu trái phép nhiều lần',
+                    'Phát hiện có người hỗ trợ trong khung hình camera',
+                    'Cố tình thoát chế độ toàn màn hình và can thiệp trình duyệt',
+                  ].map((preset, idx) => (
+                    <button
+                      key={idx}
+                      type="button"
+                      onClick={() => setDisqualifyReason(preset)}
+                      className="w-full text-left p-2 rounded-lg text-xs bg-slate-50 hover:bg-rose-50 border border-slate-200 text-slate-700 transition-colors cursor-pointer"
+                    >
+                      {preset}
+                    </button>
+                  ))}
+                </div>
+
+                <textarea
+                  rows={2}
+                  required
+                  placeholder="Nhập lý do đình chỉ thi..."
+                  value={disqualifyReason}
+                  onChange={(e) => setDisqualifyReason(e.target.value)}
+                  className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-rose-500/20 focus:border-rose-500"
+                ></textarea>
+              </div>
+
+              <div className="flex items-center justify-end gap-3 pt-3 border-t border-slate-100">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDisqualifyTarget(null);
+                    setDisqualifyReason('');
+                  }}
+                  className="px-4 py-2 text-sm font-medium text-slate-600 hover:bg-slate-100 rounded-lg cursor-pointer"
+                >
+                  Hủy bỏ
+                </button>
+                <button
+                  type="submit"
+                  className="px-5 py-2 text-sm font-semibold text-white bg-rose-600 hover:bg-rose-700 rounded-lg shadow-xs cursor-pointer"
+                >
+                  Xác nhận đình chỉ
                 </button>
               </div>
             </form>

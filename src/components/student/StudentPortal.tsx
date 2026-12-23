@@ -54,7 +54,22 @@ export const StudentPortal: React.FC = () => {
   const displayClass = student?.className || currentUser?.homeroomClassName || '---';
 
   // My attempts
-  const myAttempts = student ? attempts.filter((a) => a.studentId === student.id) : [];
+  const myStudentIds = new Set(
+    [
+      student?.id,
+      currentUser?.studentId,
+      currentUser?.role === 'student' ? currentUser.id : undefined,
+    ].filter(Boolean) as string[]
+  );
+  const myStudentCode = (student?.studentCode || currentUser?.username || '').trim().toLowerCase();
+  const myAttempts =
+    myStudentIds.size > 0 || myStudentCode
+      ? attempts.filter(
+          (a) =>
+            myStudentIds.has(a.studentId) ||
+            (Boolean(myStudentCode) && a.studentCode.trim().toLowerCase() === myStudentCode)
+        )
+      : [];
   const publishedAttempts = myAttempts.filter((a) => isExamResultsPublished(a.examId));
   const publishedTotalScore = publishedAttempts.reduce((sum, a) => sum + a.score, 0);
 

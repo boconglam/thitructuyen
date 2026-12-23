@@ -208,24 +208,30 @@
     },
     "ExamAttempt": {
       "title": "ExamAttempt",
-      "description": "Kết quả bài làm và lịch sử giám sát vi phạm",
+      "description": "Kết quả bài làm và lịch sử giám sát vi phạm thời gian thực",
       "type": "object",
       "properties": {
-        "id": { "type": "string" },
-        "examId": { "type": "string" },
-        "examTitle": { "type": "string" },
-        "studentId": { "type": "string" },
-        "studentName": { "type": "string" },
-        "studentCode": { "type": "string" },
-        "className": { "type": "string" },
-        "startTime": { "type": "string" },
-        "submitTime": { "type": "string" },
-        "status": { "type": "string" },
+        "id": { "type": "string", "maxLength": 128 },
+        "examId": { "type": "string", "maxLength": 128 },
+        "examTitle": { "type": "string", "maxLength": 300 },
+        "studentId": { "type": "string", "maxLength": 128 },
+        "studentName": { "type": "string", "maxLength": 160 },
+        "studentCode": { "type": "string", "maxLength": 64 },
+        "className": { "type": "string", "maxLength": 64 },
+        "startTime": { "type": "string", "maxLength": 64 },
+        "submitTime": { "type": "string", "maxLength": 64 },
+        "status": { "type": "string", "enum": ["in_progress", "submitted", "disqualified", "timeout"] },
         "score": { "type": "number" },
         "totalScore": { "type": "number" },
-        "passed": { "type": "boolean" }
+        "passed": { "type": "boolean" },
+        "answers": { "type": "object" },
+        "violations": { "type": "array" },
+        "proctorNotes": { "type": "string", "maxLength": 1000 },
+        "gradedBy": { "type": "string", "maxLength": 160 },
+        "feedback": { "type": "string", "maxLength": 1000 },
+        "webcamSnapshotUrl": { "type": "string", "maxLength": 1000 }
       },
-      "required": ["id", "examId", "studentId", "status"]
+      "required": ["id", "examId", "examTitle", "studentId", "studentName", "studentCode", "className", "startTime", "status", "score", "totalScore", "passed", "answers", "violations"]
     },
     "AuditLog": {
       "title": "AuditLog",

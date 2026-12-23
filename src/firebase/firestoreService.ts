@@ -9,6 +9,8 @@ import {
   query,
   where,
   limit,
+  onSnapshot,
+  Unsubscribe,
 } from 'firebase/firestore';
 import {
   User,
@@ -21,6 +23,11 @@ import {
   LearningMaterial,
   MoodleSyncConfig,
   Student,
+  Exam,
+  ExamAttempt,
+  Question,
+  SchoolClass,
+  AcademicYear,
 } from '../types';
 import firebaseConfig from '../../firebase-applet-config.json';
 import { auth, db, handleFirestoreError, OperationType } from './firebase';
@@ -1087,7 +1094,6 @@ export async function uploadStateToFirebase(state: {
       { name: 'teachers', items: state.teachers },
       { name: 'questions', items: state.questions },
       { name: 'exams', items: state.exams },
-      { name: 'attempts', items: state.attempts },
       { name: 'auditLogs', items: state.auditLogs?.slice(0, 100) },
     ];
 
@@ -1104,6 +1110,15 @@ export async function uploadStateToFirebase(state: {
             { merge: true }
           );
         }
+      }
+    }
+
+    if (state.attempts && state.attempts.length > 0) {
+      for (const att of state.attempts as ExamAttempt[]) {
+        const sanitized = sanitizeAttemptForFirestore(att, syncTimestamp);
+        const docId = String(sanitized.id || '');
+        if (!docId) continue;
+        await setDoc(doc(db, 'attempts', docId), sanitized);
       }
     }
 
@@ -1251,5 +1266,318 @@ export async function loadStateFromFirebase(
   } catch (error) {
     console.warn('Could not load from Firebase, falling back to local storage:', error);
     return null;
+  }
+}
+
+export function sanitizeAttemptForFirestore(
+  attempt: ExamAttempt,
+  syncTimestamp?: string
+): Record<string, unknown> {
+  const safeId = sanitizeDocId(attempt.id || `atm-${Date.now()}`);
+  const safeExamId = sanitizeDocId(attempt.examId || 'exam-unknown');
+  const safeStudentId = sanitizeDocId(attempt.studentId || 'stu-unknown');
+  const safeStatus: ExamAttempt['status'] =
+    attempt.status === 'submitted' ||
+    attempt.status === 'disqualified' ||
+    attempt.status === 'timeout'
+      ? attempt.status
+      : 'in_progress';
+
+  const rawScore = Number(attempt.score);
+  const safeScore = Number.isFinite(rawScore) ? Math.max(0, Math.min(1000, rawScore)) : 0;
+  const rawTotal = Number(attempt.totalScore);
+  const safeTotal = Number.isFinite(rawTotal) ? Math.max(0, Math.min(1000, rawTotal)) : 10;
+
+  const cleanAnswers: Record<string, string | string[]> = {};
+  if (attempt.answers && typeof attempt.answers === 'object') {
+    for (const [qId, val] of Object.entries(attempt.answers)) {
+      if (val === undefined || val === null) continue;
+      if (Array.isArray(val)) {
+        cleanAnswers[String(qId).slice(0, 128)] = val.map((v) => String(v).slice(0, 500));
+      } else {
+        cleanAnswers[String(qId).slice(0, 128)] = String(val).slice(0, 2000);
+      }
+    }
+  }
+
+  const cleanViolations = Array.isArray(attempt.violations)
+    ? attempt.violations.slice(0, 200).map((v) => ({
+        id: clampStr(v.id || `v-${Date.now()}`, 128),
+        timestamp: clampStr(v.timestamp || '', 64),
+        type: clampStr(v.type || 'tab_switch', 64),
+        detail: clampStr(v.detail || '', 400),
+        severity: v.severity === 'high' || v.severity === 'low' ? v.severity : 'medium',
+      }))
+    : [];
+
+  const payload: Record<string, unknown> = {
+    id: safeId,
+    examId: safeExamId,
+    examTitle: clampStr(attempt.examTitle || 'Bài thi trực tuyến', 300),
+    studentId: safeStudentId,
+    studentName: clampStr(attempt.studentName || 'Thí sinh', 160),
+    studentCode: clampStr(attempt.studentCode || 'HS', 64),
+    className: clampStr(attempt.className || '---', 64),
+    startTime: clampStr(attempt.startTime || new Date().toISOString(), 64),
+    status: safeStatus,
+    score: safeScore,
+    totalScore: safeTotal,
+    passed: Boolean(attempt.passed),
+    answers: cleanAnswers,
+    violations: cleanViolations,
+  };
+
+  if (attempt.submitTime) payload.submitTime = clampStr(attempt.submitTime, 64);
+  if (attempt.proctorNotes) payload.proctorNotes = clampStr(attempt.proctorNotes, 1000);
+  if (attempt.gradedBy) payload.gradedBy = clampStr(attempt.gradedBy, 160);
+  if (attempt.feedback) payload.feedback = clampStr(attempt.feedback, 1000);
+  if (attempt.webcamSnapshotUrl) payload.webcamSnapshotUrl = clampStr(attempt.webcamSnapshotUrl, 1000);
+  if (syncTimestamp) payload._syncedAt = clampStr(syncTimestamp, 64);
+
+  return payload;
+}
+
+function normalizeAttemptFromDoc(data: Record<string, unknown>, docId: string): ExamAttempt {
+  const clean = stripSyncField(data);
+  return {
+    id: String(clean.id || docId),
+    examId: String(clean.examId || ''),
+    examTitle: String(clean.examTitle || ''),
+    studentId: String(clean.studentId || ''),
+    studentName: String(clean.studentName || ''),
+    studentCode: String(clean.studentCode || ''),
+    className: String(clean.className || ''),
+    startTime: String(clean.startTime || ''),
+    submitTime: clean.submitTime ? String(clean.submitTime) : undefined,
+    status: (clean.status || 'in_progress') as ExamAttempt['status'],
+    score: Number(clean.score || 0),
+    totalScore: Number(clean.totalScore || 10),
+    passed: Boolean(clean.passed),
+    answers:
+      clean.answers && typeof clean.answers === 'object'
+        ? (clean.answers as Record<string, string | string[]>)
+        : {},
+    violations: Array.isArray(clean.violations) ? clean.violations : [],
+    proctorNotes: clean.proctorNotes ? String(clean.proctorNotes) : undefined,
+    gradedBy: clean.gradedBy ? String(clean.gradedBy) : undefined,
+    feedback: clean.feedback ? String(clean.feedback) : undefined,
+    webcamSnapshotUrl: clean.webcamSnapshotUrl ? String(clean.webcamSnapshotUrl) : undefined,
+  };
+}
+
+export async function upsertAttemptInFirestore(attempt: ExamAttempt): Promise<boolean> {
+  const payload = sanitizeAttemptForFirestore(attempt, new Date().toISOString());
+  const docId = String(payload.id || '');
+  if (!docId) return false;
+  try {
+    await setDoc(doc(db, 'attempts', docId), payload);
+    return true;
+  } catch (err) {
+    console.warn(`Firestore attempt sync (${docId}) warning:`, err);
+    return false;
+  }
+}
+
+export async function loadStudentSessionDataFromFirestore(options: {
+  role: 'student' | 'proctor';
+  studentIds?: string[];
+}): Promise<{
+  exams?: Exam[];
+  questions?: Question[];
+  subjects?: SubjectItem[];
+  classes?: SchoolClass[];
+  academicYears?: AcademicYear[];
+  studyTopics?: StudyTopic[];
+  publishedRankings?: PublishedRankingSnapshot[] | null;
+  attempts?: ExamAttempt[];
+}> {
+  const result: {
+    exams?: Exam[];
+    questions?: Question[];
+    subjects?: SubjectItem[];
+    classes?: SchoolClass[];
+    academicYears?: AcademicYear[];
+    studyTopics?: StudyTopic[];
+    publishedRankings?: PublishedRankingSnapshot[] | null;
+    attempts?: ExamAttempt[];
+  } = {};
+
+  await Promise.all([
+    (async () => {
+      try {
+        const snap = await getDocs(
+          query(
+            collection(db, 'exams'),
+            where('status', 'in', ['ongoing', 'scheduled', 'completed']),
+            limit(300)
+          )
+        );
+        result.exams = snap.docs.map((d) => stripSyncField(d.data()) as Exam);
+      } catch (err) {
+        console.warn('Could not hydrate active exams for session:', err);
+      }
+    })(),
+    (async () => {
+      try {
+        const snap = await getDocs(query(collection(db, 'questions'), limit(1000)));
+        result.questions = snap.docs.map((d) => stripSyncField(d.data()) as Question);
+      } catch (err) {
+        console.warn('Could not hydrate questions for session:', err);
+      }
+    })(),
+    (async () => {
+      try {
+        const snap = await getDocs(
+          query(collection(db, 'subjects'), where('status', '==', 'active'), limit(300))
+        );
+        result.subjects = snap.docs.map((d) => stripSyncField(d.data()) as SubjectItem);
+      } catch {
+        // Ignore gracefully
+      }
+    })(),
+    (async () => {
+      try {
+        const snap = await getDocs(query(collection(db, 'classes'), limit(300)));
+        result.classes = snap.docs.map((d) => {
+          const c = stripSyncField(d.data()) as SchoolClass;
+          return { ...c, campus: c.campus || 'Điểm chính' };
+        });
+      } catch {
+        // Ignore gracefully
+      }
+    })(),
+    (async () => {
+      try {
+        const snap = await getDocs(query(collection(db, 'academicYears'), limit(100)));
+        result.academicYears = snap.docs.map((d) => stripSyncField(d.data()) as AcademicYear);
+      } catch {
+        // Ignore gracefully
+      }
+    })(),
+    (async () => {
+      try {
+        const pub = await loadPublicDataFromFirestore();
+        result.publishedRankings = pub.publishedRankings;
+        result.studyTopics = pub.studyTopics;
+      } catch {
+        // Ignore gracefully
+      }
+    })(),
+    (async () => {
+      try {
+        if (options.role === 'proctor') {
+          const snap = await getDocs(query(collection(db, 'attempts'), limit(500)));
+          result.attempts = snap.docs.map((d) =>
+            normalizeAttemptFromDoc(d.data() as Record<string, unknown>, d.id)
+          );
+        } else {
+          const cleanIds = Array.from(
+            new Set((options.studentIds || []).map(sanitizeDocId).filter(Boolean))
+          ).slice(0, 10);
+          if (cleanIds.length === 0) return;
+          const q =
+            cleanIds.length === 1
+              ? query(collection(db, 'attempts'), where('studentId', '==', cleanIds[0]), limit(200))
+              : query(collection(db, 'attempts'), where('studentId', 'in', cleanIds), limit(200));
+          const snap = await getDocs(q);
+          result.attempts = snap.docs.map((d) =>
+            normalizeAttemptFromDoc(d.data() as Record<string, unknown>, d.id)
+          );
+        }
+      } catch (err) {
+        console.warn('Could not hydrate attempts for session:', err);
+      }
+    })(),
+  ]);
+
+  return result;
+}
+
+export function subscribeToAttemptsInFirestore(
+  options: { mode: 'all' | 'student'; studentIds?: string[]; maxDocs?: number },
+  onUpdate: (attempts: ExamAttempt[]) => void
+): Unsubscribe {
+  try {
+    let q;
+    if (options.mode === 'all') {
+      q = query(collection(db, 'attempts'), limit(options.maxDocs || 500));
+    } else {
+      const cleanIds = Array.from(
+        new Set((options.studentIds || []).map(sanitizeDocId).filter(Boolean))
+      ).slice(0, 10);
+      if (cleanIds.length === 0) {
+        return () => {};
+      }
+      q =
+        cleanIds.length === 1
+          ? query(collection(db, 'attempts'), where('studentId', '==', cleanIds[0]), limit(200))
+          : query(collection(db, 'attempts'), where('studentId', 'in', cleanIds), limit(200));
+    }
+
+    return onSnapshot(
+      q,
+      (snap) => {
+        const list = snap.docs
+          .map((d) => normalizeAttemptFromDoc(d.data() as Record<string, unknown>, d.id))
+          .sort((a, b) => String(b.startTime || '').localeCompare(String(a.startTime || '')));
+        onUpdate(list);
+      },
+      (err) => {
+        console.warn('Firestore attempts subscription warning:', err);
+      }
+    );
+  } catch (err) {
+    console.warn('Could not subscribe to attempts:', err);
+    return () => {};
+  }
+}
+
+export function subscribeToExamsInFirestore(
+  includeAllStatuses: boolean,
+  onUpdate: (exams: Exam[]) => void
+): Unsubscribe {
+  try {
+    const q = includeAllStatuses
+      ? query(collection(db, 'exams'), limit(300))
+      : query(
+          collection(db, 'exams'),
+          where('status', 'in', ['ongoing', 'scheduled', 'completed']),
+          limit(300)
+        );
+    return onSnapshot(
+      q,
+      (snap) => {
+        const list = snap.docs.map((d) => stripSyncField(d.data()) as Exam);
+        onUpdate(list);
+      },
+      (err) => {
+        console.warn('Firestore exams subscription warning:', err);
+      }
+    );
+  } catch {
+    return () => {};
+  }
+}
+
+export function subscribeToPublishedRankingsInFirestore(
+  onUpdate: (snapshots: PublishedRankingSnapshot[]) => void
+): Unsubscribe {
+  try {
+    return onSnapshot(
+      doc(db, 'system', 'publishedRankings'),
+      (snap) => {
+        if (snap.exists()) {
+          const data = snap.data();
+          if (Array.isArray(data.snapshots)) {
+            onUpdate(data.snapshots as PublishedRankingSnapshot[]);
+          }
+        }
+      },
+      () => {
+        // Ignore transient permission/offline warning
+      }
+    );
+  } catch {
+    return () => {};
   }
 }

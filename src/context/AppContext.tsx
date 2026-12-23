@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect, ReactNode } from 'react';
+import React, { createContext, useContext, useState, useEffect, useRef, ReactNode } from 'react';
 import {
   User,
   UserRole,
@@ -70,6 +70,11 @@ import {
   deleteDocFromFirestore,
   bulkUpsertDocsInFirestore,
   bulkDeleteDocsFromFirestore,
+  upsertAttemptInFirestore,
+  loadStudentSessionDataFromFirestore,
+  subscribeToAttemptsInFirestore,
+  subscribeToExamsInFirestore,
+  subscribeToPublishedRankingsInFirestore,
   buildDefaultPermissions,
   mergePermissionsWithDefaults,
 } from '../firebase/firestoreService';
@@ -437,6 +442,25 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   const [activeExam, setActiveExam] = useState<Exam | null>(null);
   const [activeAttempt, setActiveAttempt] = useState<ExamAttempt | null>(null);
 
+  // Synchronous refs to avoid stale closures in timers, event listeners, and concurrent React updaters
+  const attemptsRef = useRef<ExamAttempt[]>(attempts);
+  attemptsRef.current = attempts;
+  const studentsRef = useRef<Student[]>(students);
+  studentsRef.current = students;
+  const questionsRef = useRef<Question[]>(questions);
+  questionsRef.current = questions;
+  const activeExamRef = useRef<Exam | null>(activeExam);
+  activeExamRef.current = activeExam;
+  const activeAttemptRef = useRef<ExamAttempt | null>(activeAttempt);
+  activeAttemptRef.current = activeAttempt;
+  const creditedAttemptIdsRef = useRef<Set<string>>(
+    new Set(
+      attempts
+        .filter((a) => a.status === 'submitted' || a.status === 'timeout')
+        .map((a) => a.id)
+    )
+  );
+
   // Firebase Firestore synchronization state
   const [firebaseStatus, setFirebaseStatus] = useState<'connected' | 'syncing' | 'synced' | 'error' | 'disconnected'>('connected');
   const [lastFirebaseSync, setLastFirebaseSync] = useState<string | null>(() =>
@@ -539,8 +563,36 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     if (shouldApply('exams', collections.exams)) {
       setExams(collections.exams as Exam[]);
     }
-    if (shouldApply('attempts', collections.attempts)) {
-      setAttempts(collections.attempts as ExamAttempt[]);
+    if (Array.isArray(collections.attempts)) {
+      const remoteAttempts = collections.attempts as ExamAttempt[];
+      if (Boolean(syncedMap.attempts)) {
+        remoteAttempts.forEach((a) => {
+          if (a.status === 'submitted' || a.status === 'timeout') {
+            creditedAttemptIdsRef.current.add(a.id);
+          }
+        });
+        setAttempts(
+          [...remoteAttempts].sort((a, b) =>
+            String(b.startTime || '').localeCompare(String(a.startTime || ''))
+          )
+        );
+      } else if (remoteAttempts.length > 0) {
+        remoteAttempts.forEach((a) => {
+          if (a.status === 'submitted' || a.status === 'timeout') {
+            creditedAttemptIdsRef.current.add(a.id);
+          }
+        });
+        setAttempts((prev) => {
+          const remoteMap = new Map(remoteAttempts.map((a) => [a.id, a]));
+          const merged = [...remoteAttempts];
+          prev.forEach((loc) => {
+            if (!remoteMap.has(loc.id)) merged.push(loc);
+          });
+          return merged.sort((a, b) =>
+            String(b.startTime || '').localeCompare(String(a.startTime || ''))
+          );
+        });
+      }
     }
     if (shouldApply('studyTopics', collections.studyTopics)) {
       setStudyTopics(
@@ -661,6 +713,205 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       unsubscribe();
     };
   }, []);
+
+  // Real-time Firestore synchronization & catalog hydration for active user sessions (students, proctors, teachers, admins)
+  useEffect(() => {
+    if (!isLoggedIn || !currentUser) return;
+    let active = true;
+
+    const handleRemoteAttempts = (remoteList: ExamAttempt[]) => {
+      if (!active) return;
+
+      // 1. Update attempts state (remote overrides matching IDs, newest first)
+      setAttempts((prev) => {
+        const remoteMap = new Map(remoteList.map((a) => [a.id, a]));
+        const merged = [...remoteList];
+        prev.forEach((loc) => {
+          if (!remoteMap.has(loc.id)) {
+            merged.push(loc);
+          }
+        });
+        merged.sort((a, b) =>
+          String(b.startTime || '').localeCompare(String(a.startTime || ''))
+        );
+        attemptsRef.current = merged;
+        return merged;
+      });
+
+      // 2. Push live proctor warnings or remote disqualification to currently active exam room
+      const curActive = activeAttemptRef.current;
+      if (curActive) {
+        const remoteMatch = remoteList.find((a) => a.id === curActive.id);
+        if (remoteMatch) {
+          if (remoteMatch.status === 'disqualified' && curActive.status === 'in_progress') {
+            const syncedDisq: ExamAttempt = {
+              ...curActive,
+              status: 'disqualified',
+              score: 0,
+              passed: false,
+              submitTime: remoteMatch.submitTime || new Date().toISOString(),
+              proctorNotes: remoteMatch.proctorNotes || curActive.proctorNotes,
+            };
+            activeAttemptRef.current = syncedDisq;
+            setActiveAttempt(syncedDisq);
+          } else if (
+            remoteMatch.proctorNotes &&
+            remoteMatch.proctorNotes !== curActive.proctorNotes &&
+            remoteMatch.proctorNotes.includes('Cảnh cáo:')
+          ) {
+            const syncedWarn: ExamAttempt = {
+              ...curActive,
+              proctorNotes: remoteMatch.proctorNotes,
+            };
+            activeAttemptRef.current = syncedWarn;
+            setActiveAttempt(syncedWarn);
+          }
+        }
+      }
+
+      // 3. Increment local student aggregate stats for newly finalized attempts not yet credited
+      const newlyFinalized = remoteList.filter(
+        (a) =>
+          (a.status === 'submitted' || a.status === 'timeout') &&
+          !creditedAttemptIdsRef.current.has(a.id)
+      );
+      if (newlyFinalized.length > 0) {
+        newlyFinalized.forEach((a) => creditedAttemptIdsRef.current.add(a.id));
+        setStudents((prev) =>
+          prev.map((s) => {
+            const matches = newlyFinalized.filter(
+              (a) =>
+                a.studentId === s.id ||
+                a.studentCode.toLowerCase() === s.studentCode.toLowerCase()
+            );
+            if (matches.length === 0) return s;
+            const addedScore = matches.reduce((sum, a) => sum + Number(a.score || 0), 0);
+            return {
+              ...s,
+              examCount: s.examCount + matches.length,
+              totalPoints: Number((s.totalPoints + addedScore).toFixed(1)),
+            };
+          })
+        );
+      }
+    };
+
+    const handleRemoteExams = (remoteExams: Exam[]) => {
+      if (!active || !remoteExams || remoteExams.length === 0) return;
+      setExams((prev) => {
+        const remoteMap = new Map(remoteExams.map((e) => [e.id, e]));
+        const merged = [...remoteExams];
+        prev.forEach((loc) => {
+          if (!remoteMap.has(loc.id)) merged.push(loc);
+        });
+        return merged;
+      });
+    };
+
+    const handleRemoteRankings = (snapshots: PublishedRankingSnapshot[]) => {
+      if (!active || !snapshots) return;
+      setPublishedRankings(snapshots);
+    };
+
+    const role = currentUser.role;
+    const isStaff = role === 'super_admin' || role === 'admin' || role === 'teacher';
+
+    if (role === 'student' || role === 'proctor') {
+      const studentIds = Array.from(
+        new Set([currentUser.studentId, currentUser.id].filter(Boolean) as string[])
+      );
+
+      void loadStudentSessionDataFromFirestore({ role, studentIds }).then((sessionData) => {
+        if (!active) return;
+        if (sessionData.exams && sessionData.exams.length > 0) {
+          handleRemoteExams(sessionData.exams);
+        }
+        if (sessionData.questions && sessionData.questions.length > 0) {
+          setQuestions((prev) => {
+            const remoteMap = new Map(sessionData.questions!.map((q) => [q.id, q]));
+            const merged = [...sessionData.questions!];
+            prev.forEach((loc) => {
+              if (!remoteMap.has(loc.id)) merged.push(loc);
+            });
+            return merged;
+          });
+        }
+        if (sessionData.subjects && sessionData.subjects.length > 0) {
+          setSubjects((prev) => {
+            const remoteMap = new Map(sessionData.subjects!.map((s) => [s.id, s]));
+            const merged = [...sessionData.subjects!];
+            prev.forEach((loc) => {
+              if (!remoteMap.has(loc.id)) merged.push(loc);
+            });
+            return merged;
+          });
+        }
+        if (sessionData.classes && sessionData.classes.length > 0) {
+          setClasses((prev) => {
+            const remoteMap = new Map(sessionData.classes!.map((c) => [c.id, c]));
+            const merged = [...sessionData.classes!];
+            prev.forEach((loc) => {
+              if (!remoteMap.has(loc.id)) merged.push(loc);
+            });
+            return merged;
+          });
+        }
+        if (sessionData.academicYears && sessionData.academicYears.length > 0) {
+          setAcademicYears(sessionData.academicYears);
+        }
+        if (sessionData.studyTopics && sessionData.studyTopics.length > 0) {
+          setStudyTopics((prev) => {
+            const remoteMap = new Map(sessionData.studyTopics!.map((t) => [t.id, t]));
+            const merged = [...sessionData.studyTopics!];
+            prev.forEach((loc) => {
+              if (!remoteMap.has(loc.id)) merged.push(loc);
+            });
+            return merged;
+          });
+        }
+        if (sessionData.publishedRankings && sessionData.publishedRankings.length > 0) {
+          setPublishedRankings(sessionData.publishedRankings);
+        }
+        if (sessionData.attempts && sessionData.attempts.length > 0) {
+          handleRemoteAttempts(sessionData.attempts);
+        }
+      });
+
+      const unsubAttempts = subscribeToAttemptsInFirestore(
+        {
+          mode: role === 'proctor' ? 'all' : 'student',
+          studentIds,
+        },
+        handleRemoteAttempts
+      );
+      const unsubExams = subscribeToExamsInFirestore(false, handleRemoteExams);
+      const unsubRankings = subscribeToPublishedRankingsInFirestore(handleRemoteRankings);
+
+      return () => {
+        active = false;
+        unsubAttempts();
+        unsubExams();
+        unsubRankings();
+      };
+    }
+
+    if (isStaff) {
+      const unsubAttempts = subscribeToAttemptsInFirestore({ mode: 'all' }, handleRemoteAttempts);
+      const unsubExams = subscribeToExamsInFirestore(true, handleRemoteExams);
+      const unsubRankings = subscribeToPublishedRankingsInFirestore(handleRemoteRankings);
+
+      return () => {
+        active = false;
+        unsubAttempts();
+        unsubExams();
+        unsubRankings();
+      };
+    }
+
+    return () => {
+      active = false;
+    };
+  }, [isLoggedIn, currentUser?.id, currentUser?.role, currentUser?.studentId]);
 
   const syncToFirebase = async (): Promise<boolean> => {
     setFirebaseStatus('syncing');
@@ -2739,79 +2990,79 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
   // Submissions & Proctoring
   const addAttempt = (attempt: ExamAttempt) => {
-    setAttempts((prev) => [attempt, ...prev]);
-    if (auth.currentUser && auth.currentUser.emailVerified) {
-      void upsertDocInFirestore('attempts', attempt.id, attempt as unknown as Record<string, unknown>);
-    }
+    attemptsRef.current = [attempt, ...attemptsRef.current.filter((a) => a.id !== attempt.id)];
+    setAttempts(attemptsRef.current);
+    void upsertAttemptInFirestore(attempt);
   };
 
   const updateAttempt = (id: string, updates: Partial<ExamAttempt>) => {
-    let updatedAttempt: ExamAttempt | null = null;
-    setAttempts((prev) =>
-      prev.map((a) => {
-        if (a.id === id) {
-          updatedAttempt = { ...a, ...updates };
-          return updatedAttempt;
-        }
-        return a;
-      })
-    );
-    if (updatedAttempt && auth.currentUser && auth.currentUser.emailVerified) {
-      void upsertDocInFirestore('attempts', id, updatedAttempt as unknown as Record<string, unknown>);
-    }
+    const existing = attemptsRef.current.find((a) => a.id === id);
+    const base =
+      existing ||
+      (activeAttemptRef.current && activeAttemptRef.current.id === id
+        ? activeAttemptRef.current
+        : null);
+    if (!base) return;
+    const updatedAttempt: ExamAttempt = { ...base, ...updates };
+    attemptsRef.current = attemptsRef.current.some((a) => a.id === id)
+      ? attemptsRef.current.map((a) => (a.id === id ? updatedAttempt : a))
+      : [updatedAttempt, ...attemptsRef.current];
+    setAttempts(attemptsRef.current);
+    void upsertAttemptInFirestore(updatedAttempt);
   };
 
   const disqualifyStudent = (attemptId: string, reason: string) => {
-    let updatedAttempt: ExamAttempt | null = null;
-    setAttempts((prev) =>
-      prev.map((a) => {
-        if (a.id === attemptId) {
-          logAction(
-            'DISQUALIFY',
-            'PROCTORING',
-            `Cán bộ coi thi đình chỉ thi thí sinh ${a.studentName} (${a.studentCode}). Lý do: ${reason}`,
-            'DANGER'
-          );
-          updatedAttempt = {
-            ...a,
-            status: 'disqualified',
-            score: 0,
-            passed: false,
-            proctorNotes: `Đình chỉ thi: ${reason}`,
-          };
-          return updatedAttempt;
-        }
-        return a;
-      })
+    const existing = attemptsRef.current.find((a) => a.id === attemptId);
+    if (!existing) return;
+    const updatedAttempt: ExamAttempt = {
+      ...existing,
+      status: 'disqualified',
+      score: 0,
+      passed: false,
+      submitTime: existing.submitTime || new Date().toISOString(),
+      proctorNotes: `Đình chỉ thi: ${reason}`,
+    };
+    attemptsRef.current = attemptsRef.current.map((a) =>
+      a.id === attemptId ? updatedAttempt : a
     );
-    if (updatedAttempt && auth.currentUser && auth.currentUser.emailVerified) {
-      void upsertDocInFirestore('attempts', attemptId, updatedAttempt as unknown as Record<string, unknown>);
+    setAttempts(attemptsRef.current);
+    if (activeAttemptRef.current?.id === attemptId) {
+      activeAttemptRef.current = updatedAttempt;
+      setActiveAttempt(updatedAttempt);
     }
+    void upsertAttemptInFirestore(updatedAttempt);
+    logAction(
+      'DISQUALIFY',
+      'PROCTORING',
+      `Cán bộ coi thi đình chỉ thi thí sinh ${existing.studentName} (${existing.studentCode}). Lý do: ${reason}`,
+      'DANGER'
+    );
   };
 
   const warnStudent = (attemptId: string, warningMessage: string) => {
-    let updatedAttempt: ExamAttempt | null = null;
-    setAttempts((prev) =>
-      prev.map((a) => {
-        if (a.id === attemptId) {
-          logAction(
-            'SECURITY_VIOLATION',
-            'PROCTORING',
-            `Cán bộ gửi cảnh cáo tới thí sinh ${a.studentName}: "${warningMessage}"`,
-            'WARNING'
-          );
-          updatedAttempt = {
-            ...a,
-            proctorNotes: (a.proctorNotes ? a.proctorNotes + ' | ' : '') + `Cảnh cáo: ${warningMessage}`,
-          };
-          return updatedAttempt;
-        }
-        return a;
-      })
+    const existing = attemptsRef.current.find((a) => a.id === attemptId);
+    if (!existing) return;
+    const updatedAttempt: ExamAttempt = {
+      ...existing,
+      proctorNotes:
+        (existing.proctorNotes ? existing.proctorNotes + ' | ' : '') +
+        `Cảnh cáo: ${warningMessage}`,
+    };
+    attemptsRef.current = attemptsRef.current.map((a) =>
+      a.id === attemptId ? updatedAttempt : a
     );
-    if (updatedAttempt && auth.currentUser && auth.currentUser.emailVerified) {
-      void upsertDocInFirestore('attempts', attemptId, updatedAttempt as unknown as Record<string, unknown>);
+    setAttempts(attemptsRef.current);
+    if (activeAttemptRef.current?.id === attemptId) {
+      activeAttemptRef.current = updatedAttempt;
+      setActiveAttempt(updatedAttempt);
     }
+    void upsertAttemptInFirestore(updatedAttempt);
+    logAction(
+      'SECURITY_VIOLATION',
+      'PROCTORING',
+      `Cán bộ gửi cảnh cáo tới thí sinh ${existing.studentName}: "${warningMessage}"`,
+      'WARNING'
+    );
   };
 
   // Active Exam Flow for Student
@@ -2825,62 +3076,84 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     const exam = exams.find((e) => e.id === examId);
     if (!exam) return false;
 
-    // Check if student already submitted or disqualified
-    const currentStudent = students.find((s) => s.id === activeUser?.studentId) || {
-      id: activeUser.id,
+    const currentStudent = studentsRef.current.find((s) => s.id === activeUser?.studentId) || {
+      id: activeUser.studentId || activeUser.id,
       fullName: activeUser.fullName,
       studentCode: activeUser.username.toUpperCase(),
       className: activeUser.homeroomClassName || 'Thí sinh tự do',
       grade: 12,
       academicYearId: currentAcademicYear.id,
-      status: 'active',
+      status: 'active' as const,
       totalPoints: 0,
-      examsCompleted: 0,
+      examCount: 0,
       rank: 1,
     };
-    const existing = attempts.find((a) => a.examId === examId && a.studentId === currentStudent.id);
+
+    const existing = attemptsRef.current.find(
+      (a) => a.examId === examId && a.studentId === currentStudent.id
+    );
     if (existing && existing.status !== 'in_progress') {
-      logAction('SECURITY_VIOLATION', 'PROCTORING', `Thí sinh ${currentStudent.fullName} cố gắng vào lại bài thi đã nộp: ${exam.title}`, 'WARNING');
+      logAction(
+        'SECURITY_VIOLATION',
+        'PROCTORING',
+        `Thí sinh ${currentStudent.fullName} cố gắng vào lại bài thi đã nộp: ${exam.title}`,
+        'WARNING'
+      );
       return false;
     }
 
-    const newAttempt: ExamAttempt = {
-      id: `atm-${Date.now()}`,
-      examId: exam.id,
-      examTitle: exam.title,
-      studentId: currentStudent.id,
-      studentName: currentStudent.fullName,
-      studentCode: currentStudent.studentCode,
-      className: currentStudent.className,
-      startTime: new Date().toISOString(),
-      status: 'in_progress',
-      score: 0,
-      totalScore: exam.totalPoints,
-      passed: false,
-      answers: {},
-      violations: [],
-      proctorNotes: 'Hệ thống khởi tạo phiên thi bảo mật.',
-    };
+    const attemptToRun: ExamAttempt = existing
+      ? {
+          ...existing,
+          proctorNotes: existing.proctorNotes || 'Hệ thống khôi phục phiên thi bảo mật.',
+        }
+      : {
+          id: `atm-${Date.now()}`,
+          examId: exam.id,
+          examTitle: exam.title,
+          studentId: currentStudent.id,
+          studentName: currentStudent.fullName,
+          studentCode: currentStudent.studentCode,
+          className: currentStudent.className,
+          startTime: new Date().toISOString(),
+          status: 'in_progress',
+          score: 0,
+          totalScore: exam.totalPoints,
+          passed: false,
+          answers: {},
+          violations: [],
+          proctorNotes: 'Hệ thống khởi tạo phiên thi bảo mật.',
+        };
 
+    activeExamRef.current = exam;
+    activeAttemptRef.current = attemptToRun;
     setActiveExam(exam);
-    setActiveAttempt(newAttempt);
-    addAttempt(newAttempt);
+    setActiveAttempt(attemptToRun);
+    if (existing) {
+      updateAttempt(attemptToRun.id, attemptToRun);
+    } else {
+      addAttempt(attemptToRun);
+    }
 
     logAction('LOGIN', 'PROCTORING', `Thí sinh ${currentStudent.fullName} bắt đầu bài thi: ${exam.title}`);
     return true;
   };
 
   const cancelActiveExam = () => {
+    activeExamRef.current = null;
+    activeAttemptRef.current = null;
     setActiveExam(null);
     setActiveAttempt(null);
   };
 
   const updateExamAnswer = (questionId: string, answer: string | string[]) => {
-    if (!activeAttempt) return;
-    const updatedAnswers = { ...activeAttempt.answers, [questionId]: answer };
-    const updated = { ...activeAttempt, answers: updatedAnswers };
+    const currAttempt = activeAttemptRef.current;
+    if (!currAttempt || currAttempt.status !== 'in_progress') return;
+    const updatedAnswers = { ...currAttempt.answers, [questionId]: answer };
+    const updated: ExamAttempt = { ...currAttempt, answers: updatedAnswers };
+    activeAttemptRef.current = updated;
     setActiveAttempt(updated);
-    updateAttempt(activeAttempt.id, { answers: updatedAnswers });
+    updateAttempt(currAttempt.id, { answers: updatedAnswers });
   };
 
   const recordViolation = (
@@ -2888,7 +3161,9 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     detail: string,
     severity: ViolationEvent['severity'] = 'medium'
   ) => {
-    if (!activeAttempt || !activeExam) return;
+    const currAttempt = activeAttemptRef.current;
+    const currExam = activeExamRef.current;
+    if (!currAttempt || !currExam || currAttempt.status !== 'in_progress') return;
 
     const now = new Date();
     const timeStr = `${now.getHours().toString().padStart(2, '0')}:${now
@@ -2897,36 +3172,36 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       .padStart(2, '0')}:${now.getSeconds().toString().padStart(2, '0')}`;
 
     const newViolation: ViolationEvent = {
-      id: `v-${Date.now()}`,
+      id: `v-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
       timestamp: timeStr,
       type,
       detail,
       severity,
     };
 
-    const updatedViolations = [...activeAttempt.violations, newViolation];
-    const maxViolations = activeExam.securitySettings.maxTabViolations || 3;
+    const updatedViolations = [...currAttempt.violations, newViolation];
+    const maxViolations = currExam.securitySettings.maxTabViolations || 3;
 
     logAction(
       'SECURITY_VIOLATION',
       'PROCTORING',
-      `Phát hiện vi phạm (${updatedViolations.length}/${maxViolations}) của ${activeAttempt.studentName}: ${detail}`,
+      `Phát hiện vi phạm (${updatedViolations.length}/${maxViolations}) của ${currAttempt.studentName}: ${detail}`,
       'WARNING'
     );
 
     // Auto-disqualify if violation limit reached
     if (
-      activeExam.securitySettings.autoSubmitOnViolationLimit &&
+      currExam.securitySettings.autoSubmitOnViolationLimit &&
       updatedViolations.length >= maxViolations
     ) {
       logAction(
         'DISQUALIFY',
         'PROCTORING',
-        `Tự động hủy bài thi của ${activeAttempt.studentName} do vượt quá ${maxViolations} lần vi phạm an ninh!`,
+        `Tự động hủy bài thi của ${currAttempt.studentName} do vượt quá ${maxViolations} lần vi phạm an ninh!`,
         'DANGER'
       );
       const disqualifiedAttempt: ExamAttempt = {
-        ...activeAttempt,
+        ...currAttempt,
         violations: updatedViolations,
         status: 'disqualified',
         score: 0,
@@ -2934,27 +3209,31 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         submitTime: new Date().toISOString(),
         proctorNotes: `Đình chỉ thi tự động: Đạt ngưỡng vi phạm ${maxViolations}/${maxViolations}`,
       };
+      activeAttemptRef.current = disqualifiedAttempt;
       setActiveAttempt(disqualifiedAttempt);
-      updateAttempt(activeAttempt.id, disqualifiedAttempt);
+      updateAttempt(currAttempt.id, disqualifiedAttempt);
       return;
     }
 
-    const updated = { ...activeAttempt, violations: updatedViolations };
+    const updated: ExamAttempt = { ...currAttempt, violations: updatedViolations };
+    activeAttemptRef.current = updated;
     setActiveAttempt(updated);
-    updateAttempt(activeAttempt.id, { violations: updatedViolations });
+    updateAttempt(currAttempt.id, { violations: updatedViolations });
   };
 
   const submitExam = (proctorAutoSubmit = false) => {
-    if (!activeAttempt || !activeExam) return;
+    const currAttempt = activeAttemptRef.current;
+    const currExam = activeExamRef.current;
+    if (!currAttempt || !currExam || currAttempt.status !== 'in_progress') return;
 
-    // Calculate score
-    const examQuestions = questions.filter((q) => activeExam.questionIds.includes(q.id));
+    // Calculate score using latest questions and answers refs
+    const examQuestions = questionsRef.current.filter((q) => currExam.questionIds.includes(q.id));
     let correctCount = 0;
     const totalQ = examQuestions.length;
 
     examQuestions.forEach((q) => {
-      const studentAns = activeAttempt.answers[q.id];
-      if (!studentAns) return;
+      const studentAns = currAttempt.answers[q.id];
+      if (studentAns === undefined || studentAns === null || studentAns === '') return;
 
       if (q.type === 'single') {
         if (q.correctAnswers.includes(String(studentAns))) {
@@ -2967,18 +3246,17 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
           arrAns.every((val) => q.correctAnswers.includes(val));
         if (isMatch) correctCount++;
       } else {
-        // Simple match
         if (q.correctAnswers.includes(String(studentAns).trim().toLowerCase())) {
           correctCount++;
         }
       }
     });
 
-    const calculatedScore = totalQ > 0 ? Number(((correctCount / totalQ) * activeExam.totalPoints).toFixed(1)) : 0;
-    const passed = calculatedScore >= activeExam.passingScore;
+    const calculatedScore = totalQ > 0 ? Number(((correctCount / totalQ) * currExam.totalPoints).toFixed(1)) : 0;
+    const passed = calculatedScore >= currExam.passingScore;
 
     const finishedAttempt: ExamAttempt = {
-      ...activeAttempt,
+      ...currAttempt,
       submitTime: new Date().toISOString(),
       status: proctorAutoSubmit ? 'timeout' : 'submitted',
       score: calculatedScore,
@@ -2988,38 +3266,35 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         : `Nộp bài thành công lúc ${new Date().toLocaleTimeString('vi-VN')}`,
     };
 
+    creditedAttemptIdsRef.current.add(finishedAttempt.id);
+    activeAttemptRef.current = finishedAttempt;
     setActiveAttempt(finishedAttempt);
-    updateAttempt(activeAttempt.id, finishedAttempt);
+    updateAttempt(currAttempt.id, finishedAttempt);
 
-    // Update student stats
-    let updatedStudentStats: Student | null = null;
-    setStudents((prev) =>
-      prev.map((s) => {
-        if (s.id === finishedAttempt.studentId) {
-          const newExamCount = s.examCount + 1;
-          const newTotalPoints = Number((s.totalPoints + calculatedScore).toFixed(1));
-          updatedStudentStats = {
-            ...s,
-            examCount: newExamCount,
-            totalPoints: newTotalPoints,
-          };
-          return updatedStudentStats;
-        }
-        return s;
-      })
-    );
-    if (updatedStudentStats && auth.currentUser && auth.currentUser.emailVerified) {
-      void upsertDocInFirestore(
-        'students',
-        (updatedStudentStats as Student).id,
-        updatedStudentStats as unknown as Record<string, unknown>
+    // Update student stats synchronously (avoid stale React 19 updater capture)
+    const targetStu = studentsRef.current.find((s) => s.id === finishedAttempt.studentId);
+    if (targetStu) {
+      const updatedStudentStats: Student = {
+        ...targetStu,
+        examCount: targetStu.examCount + 1,
+        totalPoints: Number((targetStu.totalPoints + calculatedScore).toFixed(1)),
+      };
+      setStudents((prev) =>
+        prev.map((s) => (s.id === targetStu.id ? updatedStudentStats : s))
       );
+      if (auth.currentUser && auth.currentUser.emailVerified) {
+        void upsertDocInFirestore(
+          'students',
+          updatedStudentStats.id,
+          updatedStudentStats as unknown as Record<string, unknown>
+        );
+      }
     }
 
     logAction(
       'SUBMIT_EXAM',
       'EXAM',
-      `Thí sinh ${finishedAttempt.studentName} hoàn thành bài thi: ${activeExam.title}. Điểm số: ${calculatedScore}/${activeExam.totalPoints} (${passed ? 'ĐẠT' : 'CHƯA ĐẠT'})`
+      `Thí sinh ${finishedAttempt.studentName} hoàn thành bài thi: ${currExam.title}. Điểm số: ${calculatedScore}/${currExam.totalPoints} (${passed ? 'ĐẠT' : 'CHƯA ĐẠT'})`
     );
   };
 

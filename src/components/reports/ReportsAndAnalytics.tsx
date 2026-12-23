@@ -79,7 +79,9 @@ export const ReportsAndAnalytics: React.FC = () => {
 
   // Real-time metrics
   const liveInProgressAttempts = examAttempts.filter((a) => a.status === 'in_progress');
-  const submittedAttempts = examAttempts.filter((a) => a.status === 'submitted');
+  const submittedAttempts = examAttempts.filter(
+    (a) => a.status === 'submitted' || a.status === 'timeout'
+  );
   const disqualifiedAttempts = examAttempts.filter((a) => a.status === 'disqualified');
   const totalSubmissions = examAttempts.length;
 
@@ -106,7 +108,11 @@ export const ReportsAndAnalytics: React.FC = () => {
       att.studentName.toLowerCase().includes(searchTerm.toLowerCase()) ||
       att.studentCode.toLowerCase().includes(searchTerm.toLowerCase());
     const matchesClass = classFilter === 'all' || att.className === classFilter;
-    const matchesStatus = statusFilter === 'all' || att.status === statusFilter;
+    const matchesStatus =
+      statusFilter === 'all' ||
+      (statusFilter === 'submitted'
+        ? att.status === 'submitted' || att.status === 'timeout'
+        : att.status === statusFilter);
     return matchesSearch && matchesClass && matchesStatus;
   });
 
@@ -217,7 +223,14 @@ export const ReportsAndAnalytics: React.FC = () => {
       'Kết quả': a.passed ? 'ĐẠT' : 'CHƯA ĐẠT',
       'Số vi phạm': a.violations.length,
       'Thời gian nộp': a.submitTime || a.startTime,
-      'Trạng thái': a.status === 'submitted' ? 'Đã nộp bài' : a.status === 'in_progress' ? 'Đang thi' : 'Đình chỉ',
+      'Trạng thái':
+        a.status === 'submitted'
+          ? 'Đã nộp bài'
+          : a.status === 'timeout'
+          ? 'Hết giờ tự nộp'
+          : a.status === 'in_progress'
+          ? 'Đang thi'
+          : 'Đình chỉ',
       'Ghi chú giám thị': a.proctorNotes || '',
     }));
 
