@@ -716,7 +716,7 @@ export const StudyTopicManagement: React.FC = () => {
                                 className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold cursor-pointer"
                               >
                                 <Play className="w-3.5 h-3.5" />
-                                <span>Xem nhúng</span>
+                                <span>Vào học</span>
                               </button>
                               <button
                                 type="button"

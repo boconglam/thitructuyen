@@ -38,9 +38,10 @@ import {
   UserPlus,
   Youtube,
   Globe,
+  X,
 } from 'lucide-react';
 
-type PortalTab = 'exams' | 'topics' | 'rankings' | 'lookup' | 'moodle' | 'login';
+type PortalTab = 'exams' | 'topics' | 'rankings' | 'lookup' | 'moodle';
 type AuthPanelMode = 'unified_login' | 'teacher_register';
 
 export const LoginPage: React.FC = () => {
@@ -62,6 +63,7 @@ export const LoginPage: React.FC = () => {
   } = useApp();
 
   const [activeTab, setActiveTab] = useState<PortalTab>('exams');
+  const [isLoginModalOpen, setIsLoginModalOpen] = useState(false);
   const [authMode, setAuthMode] = useState<AuthPanelMode>('unified_login');
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
@@ -117,6 +119,17 @@ export const LoginPage: React.FC = () => {
       latestPublishedRanking?.rulesSnapshot?.collectiveRankingScope || 'school'
     );
   }, [latestPublishedRanking?.id, latestPublishedRanking?.rulesSnapshot?.collectiveRankingScope]);
+
+  useEffect(() => {
+    if (!isLoginModalOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setIsLoginModalOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isLoginModalOpen]);
 
   const handleGoogleEmailLogin = async (loginHint?: string) => {
     setErrorMsg('');
@@ -244,7 +257,8 @@ export const LoginPage: React.FC = () => {
       setErrorMsg(`Vui lòng đăng nhập hệ thống để tiếp tục vào kỳ thi: "${pendingExam.title}"`);
     }
     setPendingExam(null);
-    setActiveTab('login');
+    setAuthMode('unified_login');
+    setIsLoginModalOpen(true);
   };
 
   const handleLookup = (e?: React.FormEvent) => {
@@ -396,9 +410,14 @@ export const LoginPage: React.FC = () => {
             </button>
 
             <button
-              onClick={() => setActiveTab('login')}
+              type="button"
+              onClick={() => {
+                setErrorMsg('');
+                setSuccessMsg('');
+                setIsLoginModalOpen(true);
+              }}
               className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
-                activeTab === 'login'
+                isLoginModalOpen
                   ? 'bg-indigo-500 text-white ring-2 ring-indigo-400/50 shadow-lg shadow-indigo-500/20'
                   : 'bg-gradient-to-r from-indigo-600 to-indigo-700 hover:from-indigo-500 hover:to-indigo-600 text-white shadow-md shadow-indigo-600/30'
               }`}
@@ -1318,268 +1337,289 @@ export const LoginPage: React.FC = () => {
           </div>
         )}
 
-        {/* ===================== TAB 6: ĐĂNG NHẬP HỆ THỐNG ===================== */}
-        {activeTab === 'login' && (
-          <div className="max-w-md mx-auto py-2">
-            <div className="bg-slate-900/95 border border-slate-800 rounded-2xl p-6 sm:p-8 shadow-2xl space-y-6">
-              <div className="space-y-1.5 text-center">
-                <h2 className="text-xl font-bold text-white tracking-tight">
-                  {authMode === 'teacher_register'
-                    ? 'Đăng ký tài khoản Giáo viên'
-                    : 'Đăng nhập'}
-                </h2>
-                <p className="text-xs text-slate-400">
-                  {authMode === 'teacher_register'
-                    ? 'Điền thông tin hồ sơ và xác thực bằng Google Email của bạn'
-                    : 'Hệ thống tự động xác định quyền truy cập theo tài khoản'}
-                </p>
+      </main>
+
+      {/* Login Popup Modal */}
+      {isLoginModalOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm"
+          onClick={() => setIsLoginModalOpen(false)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="login-popup-title"
+            onClick={(e) => e.stopPropagation()}
+            className="relative w-full max-w-md max-h-[92vh] overflow-y-auto bg-slate-900 border border-slate-700/80 rounded-2xl p-6 shadow-2xl space-y-5 text-slate-100"
+          >
+            <button
+              type="button"
+              onClick={() => setIsLoginModalOpen(false)}
+              aria-label="Đóng cửa sổ đăng nhập"
+              className="absolute top-4 right-4 p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition-colors cursor-pointer"
+            >
+              <X className="w-5 h-5" />
+            </button>
+
+            <div className="space-y-1 text-center pr-6 pl-6">
+              <h2 id="login-popup-title" className="text-xl font-bold text-white tracking-tight">
+                {authMode === 'teacher_register'
+                  ? 'Đăng ký tài khoản Giáo viên'
+                  : 'Đăng nhập'}
+              </h2>
+              <p className="text-xs text-slate-400">
+                {authMode === 'teacher_register'
+                  ? 'Điền thông tin hồ sơ và xác thực bằng Google Email của bạn'
+                  : 'Hệ thống tự động xác định quyền truy cập theo tài khoản'}
+              </p>
+            </div>
+
+            {errorMsg && (
+              <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-300 text-xs flex items-start gap-2">
+                <AlertCircle className="w-4 h-4 shrink-0 text-rose-400 mt-0.5" />
+                <span>{errorMsg}</span>
               </div>
+            )}
 
-              {errorMsg && (
-                <div className="p-3.5 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-300 text-xs flex items-start gap-2.5">
-                  <AlertCircle className="w-4 h-4 shrink-0 text-rose-400 mt-0.5" />
-                  <span>{errorMsg}</span>
-                </div>
-              )}
+            {successMsg && (
+              <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 text-xs flex items-start gap-2">
+                <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-400 mt-0.5" />
+                <span>{successMsg}</span>
+              </div>
+            )}
 
-              {successMsg && (
-                <div className="p-3.5 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 text-xs flex items-start gap-2.5">
-                  <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-400 mt-0.5" />
-                  <span>{successMsg}</span>
-                </div>
-              )}
+            {authMode === 'unified_login' ? (
+              <div className="space-y-4">
+                <form onSubmit={handleSubmit} className="space-y-3.5">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-300 mb-1.5">
+                      Tài khoản / Mã học sinh / Email
+                    </label>
+                    <div className="relative">
+                      <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-slate-400">
+                        <UserIcon className="w-4 h-4" />
+                      </div>
+                      <input
+                        type="text"
+                        autoFocus
+                        value={username}
+                        onChange={(e) => setUsername(e.target.value)}
+                        placeholder="Mã học sinh, tên đăng nhập hoặc email..."
+                        className="w-full pl-10 pr-4 py-2.5 bg-slate-950/70 border border-slate-700 rounded-xl text-sm text-white placeholder-slate-500 focus:outline-hidden focus:ring-2 focus:ring-indigo-500/40 focus:border-indigo-500 transition-colors"
+                      />
+                    </div>
+                  </div>
 
-              {authMode === 'unified_login' ? (
-                <div className="space-y-5">
-                  <form onSubmit={handleSubmit} className="space-y-4">
+                  {!username.includes('@') ? (
                     <div>
                       <label className="block text-xs font-semibold text-slate-300 mb-1.5">
-                        Tài khoản / Mã học sinh / Email
+                        Mật khẩu
                       </label>
                       <div className="relative">
                         <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-slate-400">
-                          <UserIcon className="w-4 h-4" />
+                          <Lock className="w-4 h-4" />
                         </div>
                         <input
-                          type="text"
-                          value={username}
-                          onChange={(e) => setUsername(e.target.value)}
-                          placeholder="Mã học sinh, tên đăng nhập hoặc email..."
-                          className="w-full pl-10 pr-4 py-2.5 bg-slate-950/70 border border-slate-700 rounded-xl text-sm text-white placeholder-slate-500 focus:outline-hidden focus:ring-2 focus:ring-indigo-500/40 focus:border-indigo-500 transition-colors"
+                          type={showPassword ? 'text' : 'password'}
+                          value={password}
+                          onChange={(e) => setPassword(e.target.value)}
+                          placeholder="Nhập mật khẩu..."
+                          className="w-full pl-10 pr-10 py-2.5 bg-slate-950/70 border border-slate-700 rounded-xl text-sm text-white placeholder-slate-500 focus:outline-hidden focus:ring-2 focus:ring-indigo-500/40 focus:border-indigo-500 transition-colors"
                         />
+                        <button
+                          type="button"
+                          onClick={() => setShowPassword(!showPassword)}
+                          className="absolute inset-y-0 right-0 pr-3.5 flex items-center text-slate-400 hover:text-slate-200 cursor-pointer"
+                        >
+                          {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                        </button>
                       </div>
                     </div>
+                  ) : (
+                    <p className="text-xs text-slate-400">
+                      Tài khoản Email sẽ tự động mở xác thực Google khi bạn nhấn Đăng nhập.
+                    </p>
+                  )}
 
-                    {!username.includes('@') ? (
-                      <div>
-                        <label className="block text-xs font-semibold text-slate-300 mb-1.5">
-                          Mật khẩu
-                        </label>
-                        <div className="relative">
-                          <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-slate-400">
-                            <Lock className="w-4 h-4" />
-                          </div>
-                          <input
-                            type={showPassword ? 'text' : 'password'}
-                            value={password}
-                            onChange={(e) => setPassword(e.target.value)}
-                            placeholder="Nhập mật khẩu..."
-                            className="w-full pl-10 pr-10 py-2.5 bg-slate-950/70 border border-slate-700 rounded-xl text-sm text-white placeholder-slate-500 focus:outline-hidden focus:ring-2 focus:ring-indigo-500/40 focus:border-indigo-500 transition-colors"
-                          />
-                          <button
-                            type="button"
-                            onClick={() => setShowPassword(!showPassword)}
-                            className="absolute inset-y-0 right-0 pr-3.5 flex items-center text-slate-400 hover:text-slate-200 cursor-pointer"
-                          >
-                            {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                          </button>
-                        </div>
-                      </div>
-                    ) : (
-                      <p className="text-xs text-slate-400">
-                        Tài khoản Email sẽ tự động mở xác thực Google khi bạn nhấn Đăng nhập.
-                      </p>
-                    )}
-
-                    <div className="flex items-center justify-between text-xs">
-                      <label className="flex items-center gap-2 text-slate-400 cursor-pointer">
-                        <input
-                          type="checkbox"
-                          checked={rememberMe}
-                          onChange={(e) => setRememberMe(e.target.checked)}
-                          className="w-4 h-4 rounded bg-slate-800 border-slate-700 text-indigo-600 focus:ring-indigo-500"
-                        />
-                        <span>Ghi nhớ đăng nhập</span>
-                      </label>
-                    </div>
-
-                    <button
-                      type="submit"
-                      disabled={isGoogleAuthenticating}
-                      className="w-full py-3 px-4 bg-indigo-600 hover:bg-indigo-500 text-white font-semibold text-sm rounded-xl shadow-md transition-colors flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
-                    >
-                      {isGoogleAuthenticating ? (
-                        <>
-                          <RefreshCw className="w-4 h-4 animate-spin" />
-                          <span>Đang xác thực...</span>
-                        </>
-                      ) : (
-                        <>
-                          <span>Đăng nhập</span>
-                          <ArrowRight className="w-4 h-4" />
-                        </>
-                      )}
-                    </button>
-                  </form>
-
-                  <div className="relative flex items-center">
-                    <div className="flex-grow border-t border-slate-800" />
-                    <span className="shrink-0 mx-3 text-[11px] text-slate-500">hoặc</span>
-                    <div className="flex-grow border-t border-slate-800" />
-                  </div>
-
-                  <button
-                    type="button"
-                    disabled={isGoogleAuthenticating}
-                    onClick={() => handleGoogleEmailLogin()}
-                    className="w-full py-2.5 px-4 rounded-xl bg-white hover:bg-slate-100 text-slate-900 font-semibold text-sm flex items-center justify-center gap-2.5 transition-colors cursor-pointer disabled:opacity-60"
-                  >
-                    <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
-                      <path
-                        fill="#4285F4"
-                        d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z"
-                      />
-                      <path
-                        fill="#34A853"
-                        d="M12 24c3.3 0 6.08-1.09 8.1-2.96l-3.88-3.05c-1.1.74-2.51 1.18-4.22 1.18-3.24 0-5.99-2.19-6.97-5.13H1.03v3.14C3.04 21.17 7.19 24 12 24Z"
-                      />
-                      <path
-                        fill="#FBBC05"
-                        d="M5.03 14.04c-.25-.74-.39-1.54-.39-2.36 0-.82.14-1.62.39-2.36V6.18H1.03C.37 7.49 0 8.97 0 11.68c0 2.71.37 4.19 1.03 5.5l4-3.14Z"
-                      />
-                      <path
-                        fill="#EA4335"
-                        d="M12 4.75c1.8 0 3.41.62 4.68 1.83l3.51-3.51C18.07 1.19 15.3 0 12 0 7.19 0 3.04 2.83 1.03 6.18l4 3.14C6.01 6.94 8.76 4.75 12 4.75Z"
-                      />
-                    </svg>
-                    <span>Tiếp tục với Google</span>
-                  </button>
-
-                  <div className="pt-3 border-t border-slate-800/80 text-center text-xs text-slate-400">
-                    <span>Giáo viên chưa có tài khoản? </span>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setAuthMode('teacher_register');
-                        setErrorMsg('');
-                        setSuccessMsg('');
-                      }}
-                      className="text-indigo-400 hover:text-indigo-300 font-semibold cursor-pointer"
-                    >
-                      Đăng ký bằng Email
-                    </button>
-                  </div>
-                </div>
-              ) : (
-                <form onSubmit={handleTeacherRegisterSubmit} className="space-y-4">
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-300 mb-1.5">
-                      Họ và tên Giáo viên *
-                    </label>
-                    <input
-                      type="text"
-                      required
-                      value={regFullName}
-                      onChange={(e) => setRegFullName(e.target.value)}
-                      placeholder="Ví dụ: Nguyễn Thị Hoa"
-                      className="w-full px-3.5 py-2.5 bg-slate-950/70 border border-slate-700 rounded-xl text-sm text-white placeholder-slate-500 focus:outline-hidden focus:border-indigo-500"
-                    />
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-300 mb-1.5">
-                        Bộ môn *
-                      </label>
-                      <select
-                        value={regSubject}
-                        onChange={(e) => setRegSubject(e.target.value)}
-                        className="w-full px-3.5 py-2.5 bg-slate-950/70 border border-slate-700 rounded-xl text-sm text-white focus:outline-hidden focus:border-indigo-500 cursor-pointer"
-                      >
-                        {subjects
-                          .filter((s) => s.status === 'active')
-                          .map((s) => (
-                            <option key={s.id} value={s.name}>
-                              {s.name}
-                            </option>
-                          ))}
-                      </select>
-                    </div>
-
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-300 mb-1.5">
-                        Lớp chủ nhiệm
-                      </label>
+                  <div className="flex items-center justify-between text-xs">
+                    <label className="flex items-center gap-2 text-slate-400 cursor-pointer">
                       <input
-                        type="text"
-                        value={regHomeroomClass}
-                        onChange={(e) => setRegHomeroomClass(e.target.value)}
-                        placeholder="Ví dụ: 12A1"
-                        className="w-full px-3.5 py-2.5 bg-slate-950/70 border border-slate-700 rounded-xl text-sm text-white placeholder-slate-500 focus:outline-hidden focus:border-indigo-500"
+                        type="checkbox"
+                        checked={rememberMe}
+                        onChange={(e) => setRememberMe(e.target.checked)}
+                        className="w-4 h-4 rounded bg-slate-800 border-slate-700 text-indigo-600 focus:ring-indigo-500"
                       />
-                    </div>
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-300 mb-1.5">
-                      Số điện thoại
+                      <span>Ghi nhớ đăng nhập</span>
                     </label>
-                    <input
-                      type="tel"
-                      value={regPhone}
-                      onChange={(e) => setRegPhone(e.target.value)}
-                      placeholder="0912..."
-                      className="w-full px-3.5 py-2.5 bg-slate-950/70 border border-slate-700 rounded-xl text-sm text-white placeholder-slate-500 focus:outline-hidden focus:border-indigo-500"
-                    />
                   </div>
 
                   <button
                     type="submit"
-                    disabled={isRegisteringTeacher}
-                    className="w-full py-3 px-4 bg-indigo-600 hover:bg-indigo-500 text-white font-semibold text-sm rounded-xl shadow-md flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-60"
+                    disabled={isGoogleAuthenticating}
+                    className="w-full py-2.5 px-4 bg-indigo-600 hover:bg-indigo-500 text-white font-semibold text-sm rounded-xl shadow-md transition-colors flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
                   >
-                    {isRegisteringTeacher ? (
+                    {isGoogleAuthenticating ? (
                       <>
                         <RefreshCw className="w-4 h-4 animate-spin" />
                         <span>Đang xác thực...</span>
                       </>
                     ) : (
                       <>
-                        <UserPlus className="w-4 h-4" />
-                        <span>Xác thực Google Email &amp; Đăng ký</span>
+                        <span>Đăng nhập</span>
+                        <ArrowRight className="w-4 h-4" />
                       </>
                     )}
                   </button>
-
-                  <div className="pt-3 border-t border-slate-800/80 text-center">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setAuthMode('unified_login');
-                        setErrorMsg('');
-                        setSuccessMsg('');
-                      }}
-                      className="text-xs text-slate-400 hover:text-white cursor-pointer"
-                    >
-                      ← Quay lại đăng nhập
-                    </button>
-                  </div>
                 </form>
-              )}
-            </div>
+
+                <div className="relative flex items-center">
+                  <div className="flex-grow border-t border-slate-800" />
+                  <span className="shrink-0 mx-3 text-[11px] text-slate-500">hoặc</span>
+                  <div className="flex-grow border-t border-slate-800" />
+                </div>
+
+                <button
+                  type="button"
+                  disabled={isGoogleAuthenticating}
+                  onClick={() => handleGoogleEmailLogin()}
+                  className="w-full py-2.5 px-4 rounded-xl bg-white hover:bg-slate-100 text-slate-900 font-semibold text-sm flex items-center justify-center gap-2.5 transition-colors cursor-pointer disabled:opacity-60"
+                >
+                  <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+                    <path
+                      fill="#4285F4"
+                      d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z"
+                    />
+                    <path
+                      fill="#34A853"
+                      d="M12 24c3.3 0 6.08-1.09 8.1-2.96l-3.88-3.05c-1.1.74-2.51 1.18-4.22 1.18-3.24 0-5.99-2.19-6.97-5.13H1.03v3.14C3.04 21.17 7.19 24 12 24Z"
+                    />
+                    <path
+                      fill="#FBBC05"
+                      d="M5.03 14.04c-.25-.74-.39-1.54-.39-2.36 0-.82.14-1.62.39-2.36V6.18H1.03C.37 7.49 0 8.97 0 11.68c0 2.71.37 4.19 1.03 5.5l4-3.14Z"
+                    />
+                    <path
+                      fill="#EA4335"
+                      d="M12 4.75c1.8 0 3.41.62 4.68 1.83l3.51-3.51C18.07 1.19 15.3 0 12 0 7.19 0 3.04 2.83 1.03 6.18l4 3.14C6.01 6.94 8.76 4.75 12 4.75Z"
+                    />
+                  </svg>
+                  <span>Tiếp tục với Google</span>
+                </button>
+
+                <div className="pt-3 border-t border-slate-800/80 text-center text-xs text-slate-400">
+                  <span>Giáo viên chưa có tài khoản? </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAuthMode('teacher_register');
+                      setErrorMsg('');
+                      setSuccessMsg('');
+                    }}
+                    className="text-indigo-400 hover:text-indigo-300 font-semibold cursor-pointer"
+                  >
+                    Đăng ký bằng Email
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <form onSubmit={handleTeacherRegisterSubmit} className="space-y-3.5">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-300 mb-1.5">
+                    Họ và tên Giáo viên *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    autoFocus
+                    value={regFullName}
+                    onChange={(e) => setRegFullName(e.target.value)}
+                    placeholder="Ví dụ: Nguyễn Thị Hoa"
+                    className="w-full px-3.5 py-2.5 bg-slate-950/70 border border-slate-700 rounded-xl text-sm text-white placeholder-slate-500 focus:outline-hidden focus:border-indigo-500"
+                  />
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-300 mb-1.5">
+                      Bộ môn *
+                    </label>
+                    <select
+                      value={regSubject}
+                      onChange={(e) => setRegSubject(e.target.value)}
+                      className="w-full px-3.5 py-2.5 bg-slate-950/70 border border-slate-700 rounded-xl text-sm text-white focus:outline-hidden focus:border-indigo-500 cursor-pointer"
+                    >
+                      {subjects
+                        .filter((s) => s.status === 'active')
+                        .map((s) => (
+                          <option key={s.id} value={s.name}>
+                            {s.name}
+                          </option>
+                        ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-300 mb-1.5">
+                      Lớp chủ nhiệm
+                    </label>
+                    <input
+                      type="text"
+                      value={regHomeroomClass}
+                      onChange={(e) => setRegHomeroomClass(e.target.value)}
+                      placeholder="Ví dụ: 12A1"
+                      className="w-full px-3.5 py-2.5 bg-slate-950/70 border border-slate-700 rounded-xl text-sm text-white placeholder-slate-500 focus:outline-hidden focus:border-indigo-500"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-300 mb-1.5">
+                    Số điện thoại
+                  </label>
+                  <input
+                    type="tel"
+                    value={regPhone}
+                    onChange={(e) => setRegPhone(e.target.value)}
+                    placeholder="0912..."
+                    className="w-full px-3.5 py-2.5 bg-slate-950/70 border border-slate-700 rounded-xl text-sm text-white placeholder-slate-500 focus:outline-hidden focus:border-indigo-500"
+                  />
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={isRegisteringTeacher}
+                  className="w-full py-2.5 px-4 bg-indigo-600 hover:bg-indigo-500 text-white font-semibold text-sm rounded-xl shadow-md flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-60"
+                >
+                  {isRegisteringTeacher ? (
+                    <>
+                      <RefreshCw className="w-4 h-4 animate-spin" />
+                      <span>Đang xác thực...</span>
+                    </>
+                  ) : (
+                    <>
+                      <UserPlus className="w-4 h-4" />
+                      <span>Xác thực Google Email &amp; Đăng ký</span>
+                    </>
+                  )}
+                </button>
+
+                <div className="pt-3 border-t border-slate-800/80 text-center">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAuthMode('unified_login');
+                      setErrorMsg('');
+                      setSuccessMsg('');
+                    }}
+                    className="text-xs text-slate-400 hover:text-white cursor-pointer"
+                  >
+                    ← Quay lại đăng nhập
+                  </button>
+                </div>
+              </form>
+            )}
           </div>
-        )}
-      </main>
+        </div>
+      )}
 
       {/* Footer */}
       <footer className="border-t border-slate-800/80 bg-slate-950 py-6 text-xs text-slate-500 mt-12">
