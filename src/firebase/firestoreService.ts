@@ -9,7 +9,13 @@ import {
   query,
   limit,
 } from 'firebase/firestore';
-import { User, UserPermissions, SubjectItem } from '../types';
+import {
+  User,
+  UserPermissions,
+  SubjectItem,
+  RankingRuleConfig,
+  PublishedRankingSnapshot,
+} from '../types';
 import { db, handleFirestoreError, OperationType } from './firebase';
 
 function clampStr(value: string | undefined, maxLen: number): string {
@@ -337,6 +343,33 @@ export async function fetchSubjectsFromFirestore(): Promise<SubjectItem[]> {
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, colPath);
     return [];
+  }
+}
+
+export async function saveRankingRulesToFirestore(rules: RankingRuleConfig): Promise<void> {
+  const docPath = 'system/rankingRules';
+  try {
+    await setDoc(doc(db, 'system', 'rankingRules'), {
+      ...rules,
+      enableClassRanking: rules.enableClassRanking !== false,
+      _syncedAt: new Date().toISOString(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, docPath);
+  }
+}
+
+export async function savePublishedRankingsToFirestore(
+  snapshots: PublishedRankingSnapshot[]
+): Promise<void> {
+  const docPath = 'system/publishedRankings';
+  try {
+    await setDoc(doc(db, 'system', 'publishedRankings'), {
+      snapshots,
+      _syncedAt: new Date().toISOString(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, docPath);
   }
 }
 

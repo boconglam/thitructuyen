@@ -163,6 +163,16 @@ export function calculateContestRankings({
     rank: idx + 1,
   }));
 
+  if (rules.enableClassRanking === false) {
+    return {
+      individualRankings,
+      classRankings: [],
+      eligibleCount: 0,
+      ineligibleCount: 0,
+      validAttemptCount: validAttempts.length,
+    };
+  }
+
   const individualRankByStudentId = new Map(
     individualRankings.map((r) => [r.studentId, r])
   );

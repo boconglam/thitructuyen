@@ -51,6 +51,8 @@ import {
   deleteUserAndEmailAccountInFirestore,
   upsertSubjectInFirestore,
   deleteSubjectInFirestore,
+  saveRankingRulesToFirestore,
+  savePublishedRankingsToFirestore,
   buildDefaultPermissions,
 } from '../firebase/firestoreService';
 import {
@@ -356,7 +358,9 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
   const [rankingRules, setRankingRules] = useState<RankingRuleConfig>(() => {
     const saved = localStorage.getItem(`${STORAGE_KEY}_rankingRules`);
-    return saved ? JSON.parse(saved) : initialRankingRules;
+    return saved
+      ? { ...initialRankingRules, ...JSON.parse(saved) }
+      : initialRankingRules;
   });
 
   const [publishedRankings, setPublishedRankings] = useState<PublishedRankingSnapshot[]>(() => {
@@ -1862,8 +1866,23 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
   // Official Rankings & Rules Management
   const updateRankingRules = (rules: RankingRuleConfig) => {
-    setRankingRules(rules);
-    logAction('UPDATE', 'EXAM', 'Cập nhật điều lệ tính điểm và tiêu chí xếp hạng cuộc thi.');
+    const normalized: RankingRuleConfig = {
+      ...rules,
+      enableClassRanking: rules.enableClassRanking !== false,
+    };
+    setRankingRules(normalized);
+    if (auth.currentUser) {
+      void saveRankingRulesToFirestore(normalized).catch((err) =>
+        console.warn('Firestore saveRankingRules sync warning:', err)
+      );
+    }
+    logAction(
+      'UPDATE',
+      'EXAM',
+      `Cập nhật điều lệ xếp hạng cuộc thi (Xếp hạng tập thể lớp: ${
+        normalized.enableClassRanking ? 'Bật' : 'Tắt - Chỉ xếp hạng cá nhân'
+      }).`
+    );
   };
 
   const latestPublishedRanking =
@@ -1880,9 +1899,18 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     customTitle?: string,
     overrideRules?: RankingRuleConfig
   ): PublishedRankingSnapshot => {
-    const activeRules = overrideRules || rankingRules;
+    const rawRules = overrideRules || rankingRules;
+    const activeRules: RankingRuleConfig = {
+      ...rawRules,
+      enableClassRanking: rawRules.enableClassRanking !== false,
+    };
     if (overrideRules) {
-      setRankingRules(overrideRules);
+      setRankingRules(activeRules);
+      if (auth.currentUser) {
+        void saveRankingRulesToFirestore(activeRules).catch((err) =>
+          console.warn('Firestore saveRankingRules sync warning:', err)
+        );
+      }
     }
     const selectedExamList = exams.filter((e) => examIds.includes(e.id));
     const computed = calculateContestRankings({
@@ -1915,10 +1943,16 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       isActive: true,
     };
 
-    setPublishedRankings((prev) => [
+    const nextSnapshots = [
       snapshot,
-      ...prev.map((item) => ({ ...item, isActive: false })),
-    ]);
+      ...publishedRankings.map((item) => ({ ...item, isActive: false })),
+    ];
+    setPublishedRankings(nextSnapshots);
+    if (auth.currentUser) {
+      void savePublishedRankingsToFirestore(nextSnapshots).catch((err) =>
+        console.warn('Firestore savePublishedRankings sync warning:', err)
+      );
+    }
 
     setExams((prev) =>
       prev.map((e) =>
@@ -1928,10 +1962,15 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       )
     );
 
+    const summaryText =
+      activeRules.enableClassRanking !== false
+        ? `${computed.eligibleCount} lớp đủ điều kiện tranh giải`
+        : 'Chỉ xếp hạng cá nhân (tắt xếp hạng tập thể lớp)';
+
     logAction(
       'UPDATE',
       'EXAM',
-      `Công bố chính thức bảng xếp hạng [${title}] lúc ${publishedAtStr} (${computed.eligibleCount} lớp đủ điều kiện tranh giải).`
+      `Công bố chính thức bảng xếp hạng [${title}] lúc ${publishedAtStr} (${summaryText}).`
     );
 
     return snapshot;
@@ -1943,6 +1982,11 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       p.id === snapshotId ? { ...p, isActive: false } : p
     );
     setPublishedRankings(remaining);
+    if (auth.currentUser) {
+      void savePublishedRankingsToFirestore(remaining).catch((err) =>
+        console.warn('Firestore savePublishedRankings sync warning:', err)
+      );
+    }
 
     if (target) {
       setExams((prev) =>
@@ -2027,7 +2071,9 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       if (data.studyTopics) setStudyTopics(data.studyTopics);
       if (data.classRankings) setClassRankings(data.classRankings);
       if (data.moodleConfig) setMoodleConfig(data.moodleConfig);
-      if (data.rankingRules) setRankingRules(data.rankingRules);
+      if (data.rankingRules) {
+        setRankingRules({ ...initialRankingRules, ...data.rankingRules });
+      }
       if (data.publishedRankings) setPublishedRankings(data.publishedRankings);
 
       logAction(

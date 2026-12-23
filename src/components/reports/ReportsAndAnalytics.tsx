@@ -1048,46 +1048,50 @@ export const ReportsAndAnalytics: React.FC = () => {
                 </div>
               </div>
 
-              {/* Table of Collective Class Rankings */}
-              <div>
-                <h4 className="text-xs font-bold uppercase tracking-wider mb-2 text-slate-700">
-                  I. Kết Quả Xếp Hạng Tập Thể Lớp ({latestPublishedRanking ? `Đã công bố ${latestPublishedRanking.publishedAt}` : 'Dự kiến theo điều lệ'})
-                </h4>
-                <table className="w-full text-left text-xs border border-slate-300">
-                  <thead className="bg-slate-100 font-bold border-b border-slate-300">
-                    <tr>
-                      <th className="py-2 px-2.5 border-r border-slate-300">Hạng / Giải</th>
-                      <th className="py-2 px-2.5 border-r border-slate-300">Lớp</th>
-                      <th className="py-2 px-2.5 border-r border-slate-300">Tham gia</th>
-                      <th className="py-2 px-2.5 border-r border-slate-300">LT Bình quân</th>
-                      <th className="py-2 px-2.5 border-r border-slate-300">Thưởng</th>
-                      <th className="py-2 px-2.5">Tổng hợp (/110)</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-200">
-                    {pdfCollectiveRankings.map((cls) => (
-                      <tr key={cls.classId}>
-                        <td className="py-1.5 px-2.5 border-r border-slate-300 font-bold">
-                          {cls.rank ? `Hạng ${cls.rank}` : 'Không đủ ĐK'}
-                          {cls.awardTitle ? ` - ${cls.awardTitle}` : ''}
-                        </td>
-                        <td className="py-1.5 px-2.5 border-r border-slate-300 font-bold">Lớp {cls.className}</td>
-                        <td className="py-1.5 px-2.5 border-r border-slate-300">
-                          {cls.validParticipantCount}/{cls.fixedStudentCount} ({cls.participationRate}%)
-                        </td>
-                        <td className="py-1.5 px-2.5 border-r border-slate-300">{cls.theoreticalAverageScore}</td>
-                        <td className="py-1.5 px-2.5 border-r border-slate-300">+{cls.participationBonus}đ</td>
-                        <td className="py-1.5 px-2.5 font-bold text-indigo-700">{cls.compositeScore}</td>
+              {/* Table of Collective Class Rankings (only when enabled) */}
+              {rankingRules.enableClassRanking !== false && pdfCollectiveRankings.length > 0 && (
+                <div>
+                  <h4 className="text-xs font-bold uppercase tracking-wider mb-2 text-slate-700">
+                    I. Kết Quả Xếp Hạng Tập Thể Lớp ({latestPublishedRanking ? `Đã công bố ${latestPublishedRanking.publishedAt}` : 'Dự kiến theo điều lệ'})
+                  </h4>
+                  <table className="w-full text-left text-xs border border-slate-300">
+                    <thead className="bg-slate-100 font-bold border-b border-slate-300">
+                      <tr>
+                        <th className="py-2 px-2.5 border-r border-slate-300">Hạng / Giải</th>
+                        <th className="py-2 px-2.5 border-r border-slate-300">Lớp</th>
+                        <th className="py-2 px-2.5 border-r border-slate-300">Tham gia</th>
+                        <th className="py-2 px-2.5 border-r border-slate-300">LT Bình quân</th>
+                        <th className="py-2 px-2.5 border-r border-slate-300">Thưởng</th>
+                        <th className="py-2 px-2.5">Tổng hợp (/110)</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+                    </thead>
+                    <tbody className="divide-y divide-slate-200">
+                      {pdfCollectiveRankings.map((cls) => (
+                        <tr key={cls.classId}>
+                          <td className="py-1.5 px-2.5 border-r border-slate-300 font-bold">
+                            {cls.rank ? `Hạng ${cls.rank}` : 'Không đủ ĐK'}
+                            {cls.awardTitle ? ` - ${cls.awardTitle}` : ''}
+                          </td>
+                          <td className="py-1.5 px-2.5 border-r border-slate-300 font-bold">Lớp {cls.className}</td>
+                          <td className="py-1.5 px-2.5 border-r border-slate-300">
+                            {cls.validParticipantCount}/{cls.fixedStudentCount} ({cls.participationRate}%)
+                          </td>
+                          <td className="py-1.5 px-2.5 border-r border-slate-300">{cls.theoreticalAverageScore}</td>
+                          <td className="py-1.5 px-2.5 border-r border-slate-300">+{cls.participationBonus}đ</td>
+                          <td className="py-1.5 px-2.5 font-bold text-indigo-700">{cls.compositeScore}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
 
               {/* Table of Top Candidates */}
               <div>
                 <h4 className="text-xs font-bold uppercase tracking-wider mb-2 text-slate-700">
-                  II. Danh Sách Thí Sinh Đạt Thành Tích Xuất Sắc Nhất
+                  {rankingRules.enableClassRanking !== false && pdfCollectiveRankings.length > 0
+                    ? 'II. Danh Sách Thí Sinh Đạt Thành Tích Xuất Sắc Nhất'
+                    : 'I. Danh Sách Thí Sinh Đạt Thành Tích Xuất Sắc Nhất'}
                 </h4>
                 <table className="w-full text-left text-xs border border-slate-300">
                   <thead className="bg-slate-100 font-bold border-b border-slate-300">

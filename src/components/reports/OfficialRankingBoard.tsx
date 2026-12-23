@@ -107,7 +107,9 @@ export const OfficialRankingBoard: React.FC<OfficialRankingBoardProps> = ({
   }, [rankingRules]);
 
   // Sub-view & filters
-  const [boardView, setBoardView] = useState<'collective' | 'individual' | 'history'>('collective');
+  const [boardView, setBoardView] = useState<'collective' | 'individual' | 'history'>(() =>
+    rankingRules.enableClassRanking === false ? 'individual' : 'collective'
+  );
   const [individualSearch, setIndividualSearch] = useState('');
   const [individualClassFilter, setIndividualClassFilter] = useState('all');
 
@@ -137,6 +139,31 @@ export const OfficialRankingBoard: React.FC<OfficialRankingBoardProps> = ({
 
   // Compute live rankings using current draftRules (preview) or saved rules
   const activeRulesForCalc = showRuleEditor ? draftRules : rankingRules;
+  const isClassRankingEnabled = activeRulesForCalc.enableClassRanking !== false;
+
+  useEffect(() => {
+    if (!isClassRankingEnabled && boardView === 'collective') {
+      setBoardView('individual');
+    }
+  }, [isClassRankingEnabled, boardView]);
+
+  const handleToggleClassRanking = (enabled: boolean) => {
+    if (showRuleEditor) {
+      setDraftRules((prev) => ({ ...prev, enableClassRanking: enabled }));
+    } else {
+      const nextRules: RankingRuleConfig = {
+        ...rankingRules,
+        enableClassRanking: enabled,
+      };
+      updateRankingRules(nextRules);
+      setFeedbackBanner({
+        type: 'success',
+        text: enabled
+          ? 'Đã bật xếp hạng theo tập thể lớp song song với xếp hạng cá nhân.'
+          : 'Đã tắt xếp hạng theo tập thể lớp — cuộc thi chỉ xếp hạng cá nhân.',
+      });
+    }
+  };
 
   const computed = useMemo(
     () =>
@@ -308,7 +335,9 @@ export const OfficialRankingBoard: React.FC<OfficialRankingBoardProps> = ({
             <div className="flex items-center gap-2">
               <Trophy className="w-5 h-5 text-amber-500" />
               <h3 className="text-base font-extrabold text-slate-900">
-                Xếp Hạng Hội Thi Cá Nhân & Tập Thể (1 hoặc Nhiều Cuộc Thi)
+                {isClassRankingEnabled
+                  ? 'Xếp Hạng Hội Thi Cá Nhân & Tập Thể (1 hoặc Nhiều Cuộc Thi)'
+                  : 'Xếp Hạng Hội Thi Cá Nhân (Không Xếp Hạng Tập Thể Lớp)'}
               </h3>
             </div>
             <p className="text-xs text-slate-500 mt-1">
@@ -335,7 +364,7 @@ export const OfficialRankingBoard: React.FC<OfficialRankingBoardProps> = ({
             <button
               type="button"
               onClick={
-                boardView === 'individual'
+                boardView === 'individual' || !isClassRankingEnabled
                   ? handleExportIndividualExcel
                   : handleExportRankingsExcel
               }
@@ -343,12 +372,63 @@ export const OfficialRankingBoard: React.FC<OfficialRankingBoardProps> = ({
             >
               <Download className="w-3.5 h-3.5" />
               <span>
-                {boardView === 'individual'
+                {boardView === 'individual' || !isClassRankingEnabled
                   ? 'Xuất Excel Cá Nhân'
                   : 'Xuất Excel Tập Thể'}
               </span>
             </button>
           </div>
+        </div>
+
+        {/* Collective Class Ranking On/Off Option */}
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3.5 rounded-xl bg-indigo-50/60 border border-indigo-100">
+          <div>
+            <span className="text-xs font-bold text-slate-800 block">
+              Xếp hạng theo tập thể lớp
+            </span>
+            <span className="text-[11px] text-slate-500">
+              {isClassRankingEnabled
+                ? 'Đang bật: Tổng hợp cả bảng xếp hạng Cá nhân và Tập thể lớp (tính điểm thưởng tỷ lệ & trao giải lớp).'
+                : 'Đang tắt: Chỉ tính và công bố bảng xếp hạng Cá nhân, không xếp hạng tập thể lớp.'}
+            </span>
+          </div>
+
+          {canManageRankings ? (
+            <div className="inline-flex items-center bg-white p-1 rounded-xl border border-slate-200 shrink-0">
+              <button
+                type="button"
+                onClick={() => handleToggleClassRanking(true)}
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                  isClassRankingEnabled
+                    ? 'bg-indigo-600 text-white shadow-2xs'
+                    : 'text-slate-600 hover:bg-slate-50'
+                }`}
+              >
+                Có xếp hạng tập thể lớp
+              </button>
+              <button
+                type="button"
+                onClick={() => handleToggleClassRanking(false)}
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                  !isClassRankingEnabled
+                    ? 'bg-slate-900 text-white shadow-2xs'
+                    : 'text-slate-600 hover:bg-slate-50'
+                }`}
+              >
+                Không xếp hạng tập thể
+              </button>
+            </div>
+          ) : (
+            <span
+              className={`px-3 py-1 rounded-lg text-xs font-bold border ${
+                isClassRankingEnabled
+                  ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                  : 'bg-slate-100 text-slate-700 border-slate-200'
+              }`}
+            >
+              {isClassRankingEnabled ? 'Có xếp hạng tập thể lớp' : 'Chỉ xếp hạng cá nhân'}
+            </span>
+          )}
         </div>
 
         {/* Multi-Contest Pill Checkboxes */}
@@ -480,7 +560,51 @@ export const OfficialRankingBoard: React.FC<OfficialRankingBoardProps> = ({
             </div>
           </div>
 
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+          <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <span className="text-xs font-bold text-slate-800 block">
+                Áp dụng xếp hạng tập thể lớp cho cuộc thi
+              </span>
+              <span className="text-[11px] text-slate-500">
+                Bỏ chọn nếu hội thi chỉ xét thành tích cá nhân và không xếp hạng theo tập thể lớp.
+              </span>
+            </div>
+            <label className="inline-flex items-center gap-2 px-3 py-2 rounded-xl bg-white border border-slate-200 text-xs font-bold text-slate-800 cursor-pointer shrink-0">
+              <input
+                type="checkbox"
+                checked={draftRules.enableClassRanking !== false}
+                onChange={(e) =>
+                  setDraftRules((prev) => ({
+                    ...prev,
+                    enableClassRanking: e.target.checked,
+                  }))
+                }
+                className="rounded border-slate-300 text-indigo-600 w-4 h-4"
+              />
+              <span>
+                {draftRules.enableClassRanking !== false
+                  ? 'Có xếp hạng theo tập thể lớp'
+                  : 'Không xếp hạng theo tập thể lớp'}
+              </span>
+            </label>
+          </div>
+
+          {draftRules.enableClassRanking === false && (
+            <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-800 font-semibold flex items-center gap-2">
+              <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+              <span>
+                Chế độ xếp hạng tập thể lớp đang tắt — các tiêu chí tỷ lệ tham gia, điểm thưởng lớp và cơ cấu giải tập thể bên dưới sẽ tạm không áp dụng.
+              </span>
+            </div>
+          )}
+
+          <div
+            className={`grid grid-cols-1 lg:grid-cols-2 gap-5 transition-opacity ${
+              draftRules.enableClassRanking === false
+                ? 'opacity-45 pointer-events-none select-none'
+                : ''
+            }`}
+          >
             {/* Threshold & Scale & Bonus Brackets */}
             <div className="space-y-4">
               <div className="grid grid-cols-2 gap-3">
@@ -732,30 +856,64 @@ export const OfficialRankingBoard: React.FC<OfficialRankingBoardProps> = ({
           </span>
         </div>
 
-        <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-xs">
-          <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider block">
-            Lớp đủ ĐK tranh giải
-          </span>
-          <div className="text-2xl font-black text-emerald-600 mt-1">
-            {computed.eligibleCount} lớp
-          </div>
-          <span className="text-[11px] text-slate-500">
-            Tham gia {activeRulesForCalc.minParticipationStrictGreater ? '>' : '≥'}{' '}
-            {activeRulesForCalc.minParticipationRate}% sĩ số chốt
-          </span>
-        </div>
+        {isClassRankingEnabled ? (
+          <>
+            <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-xs">
+              <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider block">
+                Lớp đủ ĐK tranh giải
+              </span>
+              <div className="text-2xl font-black text-emerald-600 mt-1">
+                {computed.eligibleCount} lớp
+              </div>
+              <span className="text-[11px] text-slate-500">
+                Tham gia {activeRulesForCalc.minParticipationStrictGreater ? '>' : '≥'}{' '}
+                {activeRulesForCalc.minParticipationRate}% sĩ số chốt
+              </span>
+            </div>
 
-        <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-xs">
-          <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider block">
-            Lớp không đủ điều kiện
-          </span>
-          <div className="text-2xl font-black text-rose-600 mt-1">
-            {computed.ineligibleCount} lớp
-          </div>
-          <span className="text-[11px] text-slate-500">
-            0 điểm thưởng tỷ lệ tham gia
-          </span>
-        </div>
+            <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-xs">
+              <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider block">
+                Lớp không đủ điều kiện
+              </span>
+              <div className="text-2xl font-black text-rose-600 mt-1">
+                {computed.ineligibleCount} lớp
+              </div>
+              <span className="text-[11px] text-slate-500">
+                0 điểm thưởng tỷ lệ tham gia
+              </span>
+            </div>
+          </>
+        ) : (
+          <>
+            <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-xs">
+              <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider block">
+                Chế độ xếp hạng
+              </span>
+              <div className="text-xl font-black text-slate-800 mt-1">
+                Chỉ Cá Nhân
+              </div>
+              <span className="text-[11px] text-slate-500">
+                Đã tắt xếp hạng tập thể lớp
+              </span>
+            </div>
+
+            <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-xs">
+              <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider block">
+                Điểm cá nhân cao nhất
+              </span>
+              <div className="text-2xl font-black text-emerald-600 mt-1">
+                {computed.individualRankings[0]
+                  ? `${computed.individualRankings[0].totalRawScore} đ`
+                  : '---'}
+              </div>
+              <span className="text-[11px] text-slate-500 truncate block">
+                {computed.individualRankings[0]
+                  ? `${computed.individualRankings[0].studentName} (${computed.individualRankings[0].className})`
+                  : 'Chưa có bài thi hợp lệ'}
+              </span>
+            </div>
+          </>
+        )}
 
         <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-xs">
           <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider block">
@@ -774,18 +932,20 @@ export const OfficialRankingBoard: React.FC<OfficialRankingBoardProps> = ({
 
       {/* Sub-navigation Tabs */}
       <div className="flex flex-wrap items-center gap-2 bg-white p-1.5 rounded-2xl border border-slate-200 shadow-xs w-fit">
-        <button
-          type="button"
-          onClick={() => setBoardView('collective')}
-          className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
-            boardView === 'collective'
-              ? 'bg-indigo-600 text-white shadow-xs'
-              : 'text-slate-600 hover:bg-slate-100'
-          }`}
-        >
-          <School className="w-4 h-4" />
-          <span>Xếp Hạng Tập Thể Lớp ({computed.classRankings.length})</span>
-        </button>
+        {isClassRankingEnabled && (
+          <button
+            type="button"
+            onClick={() => setBoardView('collective')}
+            className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+              boardView === 'collective'
+                ? 'bg-indigo-600 text-white shadow-xs'
+                : 'text-slate-600 hover:bg-slate-100'
+            }`}
+          >
+            <School className="w-4 h-4" />
+            <span>Xếp Hạng Tập Thể Lớp ({computed.classRankings.length})</span>
+          </button>
+        )}
 
         <button
           type="button"
@@ -815,7 +975,7 @@ export const OfficialRankingBoard: React.FC<OfficialRankingBoardProps> = ({
       </div>
 
       {/* VIEW 1: COLLECTIVE CLASS RANKING TABLE */}
-      {boardView === 'collective' && (
+      {boardView === 'collective' && isClassRankingEnabled && (
         <div className="space-y-4">
           {/* Podium Cards for Top 3 Awarded Classes */}
           {computed.classRankings.some((c) => c.isEligible) && (
@@ -1124,7 +1284,9 @@ export const OfficialRankingBoard: React.FC<OfficialRankingBoardProps> = ({
                 Bảng Xếp Hạng Cá Nhân Toàn Cuộc Thi ({filteredIndividuals.length} thí sinh)
               </h4>
               <p className="text-[11px] text-slate-500 mt-0.5">
-                Xếp theo tổng điểm bài thi giảm dần; đồng điểm ưu tiên thời gian làm bài ngắn hơn. Thứ hạng này dùng tính &quot;Thứ hạng bình quân&quot; cho tập thể lớp.
+                {isClassRankingEnabled
+                  ? 'Xếp theo tổng điểm bài thi giảm dần; đồng điểm ưu tiên thời gian làm bài ngắn hơn. Thứ hạng này dùng tính "Thứ hạng bình quân" cho tập thể lớp.'
+                  : 'Xếp theo tổng điểm bài thi giảm dần; đồng điểm ưu tiên thời gian làm bài ngắn hơn.'}
               </p>
             </div>
 
@@ -1264,8 +1426,10 @@ export const OfficialRankingBoard: React.FC<OfficialRankingBoardProps> = ({
                     </p>
                     <p className="text-[11px] text-slate-500">
                       Cuộc thi áp dụng: {snap.examTitles.join(', ')} •{' '}
-                      {snap.classRankings.filter((c) => c.isEligible).length} lớp đủ điều kiện •{' '}
-                      {snap.individualRankings.length} thí sinh
+                      {snap.rulesSnapshot.enableClassRanking === false
+                        ? 'Chỉ xếp hạng cá nhân (Tắt tập thể lớp)'
+                        : `${snap.classRankings.filter((c) => c.isEligible).length} lớp đủ điều kiện`}{' '}
+                      • {snap.individualRankings.length} thí sinh
                     </p>
                   </div>
 
@@ -1348,42 +1512,86 @@ export const OfficialRankingBoard: React.FC<OfficialRankingBoardProps> = ({
               </button>
             </div>
 
+            {viewingSnapshot.rulesSnapshot.enableClassRanking !== false &&
+            viewingSnapshot.classRankings.length > 0 ? (
+              <div>
+                <h4 className="text-xs font-bold uppercase text-slate-600 mb-2 flex items-center gap-1.5">
+                  <Award className="w-4 h-4 text-amber-500" />
+                  Kết quả Xếp hạng Tập thể Lớp đã chốt
+                </h4>
+                <div className="overflow-x-auto border border-slate-200 rounded-xl">
+                  <table className="w-full text-left text-xs text-slate-700">
+                    <thead className="bg-slate-50 text-[11px] uppercase font-bold text-slate-500 border-b border-slate-200">
+                      <tr>
+                        <th className="py-2.5 px-3">Hạng / Giải</th>
+                        <th className="py-2.5 px-3">Lớp</th>
+                        <th className="py-2.5 px-3">Tham gia</th>
+                        <th className="py-2.5 px-3">LT Bình quân</th>
+                        <th className="py-2.5 px-3">Thưởng</th>
+                        <th className="py-2.5 px-3">Tổng hợp</th>
+                        <th className="py-2.5 px-3">Hạng TB HS</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {viewingSnapshot.classRankings.map((c) => (
+                        <tr key={c.classId}>
+                          <td className="py-2 px-3 font-bold">
+                            {c.rank ? `Hạng ${c.rank}` : 'Không đủ ĐK'}{' '}
+                            {c.awardTitle ? `(${c.awardTitle})` : ''}
+                          </td>
+                          <td className="py-2 px-3 font-bold">Lớp {c.className}</td>
+                          <td className="py-2 px-3">
+                            {c.validParticipantCount}/{c.fixedStudentCount} ({c.participationRate}%)
+                          </td>
+                          <td className="py-2 px-3">{c.theoreticalAverageScore}</td>
+                          <td className="py-2 px-3">+{c.participationBonus}đ</td>
+                          <td className="py-2 px-3 font-black text-indigo-700">
+                            {c.compositeScore}
+                          </td>
+                          <td className="py-2 px-3 font-mono">
+                            {c.validParticipantCount > 0 ? c.averageIndividualRank : '---'}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            ) : (
+              <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-600 font-semibold">
+                Bản công bố này áp dụng chế độ Chỉ xếp hạng Cá nhân (không xếp hạng tập thể lớp).
+              </div>
+            )}
+
             <div>
               <h4 className="text-xs font-bold uppercase text-slate-600 mb-2 flex items-center gap-1.5">
-                <Award className="w-4 h-4 text-amber-500" />
-                Kết quả Xếp hạng Tập thể Lớp đã chốt
+                <Medal className="w-4 h-4 text-indigo-600" />
+                Kết quả Xếp hạng Cá Nhân đã chốt ({viewingSnapshot.individualRankings.length} thí sinh)
               </h4>
-              <div className="overflow-x-auto border border-slate-200 rounded-xl">
+              <div className="overflow-x-auto border border-slate-200 rounded-xl max-h-72 overflow-y-auto">
                 <table className="w-full text-left text-xs text-slate-700">
-                  <thead className="bg-slate-50 text-[11px] uppercase font-bold text-slate-500 border-b border-slate-200">
+                  <thead className="bg-slate-50 text-[11px] uppercase font-bold text-slate-500 border-b border-slate-200 sticky top-0">
                     <tr>
-                      <th className="py-2.5 px-3">Hạng / Giải</th>
+                      <th className="py-2.5 px-3">Hạng</th>
+                      <th className="py-2.5 px-3">Mã HS</th>
+                      <th className="py-2.5 px-3">Họ và tên</th>
                       <th className="py-2.5 px-3">Lớp</th>
-                      <th className="py-2.5 px-3">Tham gia</th>
-                      <th className="py-2.5 px-3">LT Bình quân</th>
-                      <th className="py-2.5 px-3">Thưởng</th>
-                      <th className="py-2.5 px-3">Tổng hợp</th>
-                      <th className="py-2.5 px-3">Hạng TB HS</th>
+                      <th className="py-2.5 px-3">Tổng điểm</th>
+                      <th className="py-2.5 px-3 text-right">Thời gian</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
-                    {viewingSnapshot.classRankings.map((c) => (
-                      <tr key={c.classId}>
-                        <td className="py-2 px-3 font-bold">
-                          {c.rank ? `Hạng ${c.rank}` : 'Không đủ ĐK'}{' '}
-                          {c.awardTitle ? `(${c.awardTitle})` : ''}
+                    {viewingSnapshot.individualRankings.map((ind) => (
+                      <tr key={ind.studentId}>
+                        <td className="py-2 px-3 font-black text-indigo-700">#{ind.rank}</td>
+                        <td className="py-2 px-3 font-mono">{ind.studentCode}</td>
+                        <td className="py-2 px-3 font-bold">{ind.studentName}</td>
+                        <td className="py-2 px-3">Lớp {ind.className}</td>
+                        <td className="py-2 px-3 font-bold text-amber-700">
+                          {ind.totalRawScore} / {ind.totalPossibleScore}
                         </td>
-                        <td className="py-2 px-3 font-bold">Lớp {c.className}</td>
-                        <td className="py-2 px-3">
-                          {c.validParticipantCount}/{c.fixedStudentCount} ({c.participationRate}%)
-                        </td>
-                        <td className="py-2 px-3">{c.theoreticalAverageScore}</td>
-                        <td className="py-2 px-3">+{c.participationBonus}đ</td>
-                        <td className="py-2 px-3 font-black text-indigo-700">
-                          {c.compositeScore}
-                        </td>
-                        <td className="py-2 px-3 font-mono">
-                          {c.validParticipantCount > 0 ? c.averageIndividualRank : '---'}
+                        <td className="py-2 px-3 text-right font-mono">
+                          {formatDurationSeconds(ind.totalDurationSeconds)}
                         </td>
                       </tr>
                     ))}

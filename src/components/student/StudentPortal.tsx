@@ -329,60 +329,68 @@ export const StudentPortal: React.FC = () => {
                 </div>
               </div>
 
-              {/* Class Collective Ranking */}
-              <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-xs">
-                <div className="p-4 border-b border-slate-100">
-                  <h4 className="font-bold text-slate-900 text-sm">Bảng Xếp Hạng Tập Thể Lớp</h4>
-                </div>
-                <div className="overflow-x-auto">
-                  <table className="w-full text-left text-xs text-slate-600">
-                    <thead className="bg-slate-50 uppercase font-semibold text-slate-500 border-b border-slate-200">
-                      <tr>
-                        <th className="py-3 px-4">Hạng / Giải</th>
-                        <th className="py-3 px-4">Lớp</th>
-                        <th className="py-3 px-4">Tham gia</th>
-                        <th className="py-3 px-4">LT Bình quân</th>
-                        <th className="py-3 px-4">Điểm thưởng</th>
-                        <th className="py-3 px-4 text-right">Điểm tổng hợp</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100">
-                      {latestPublishedRanking.classRankings.map((cls) => (
-                        <tr key={cls.classId} className={!cls.isEligible ? 'bg-slate-50/70 opacity-75' : 'hover:bg-slate-50'}>
-                          <td className="py-3 px-4 font-bold">
-                            {cls.isEligible ? (
-                              <span className="inline-flex items-center gap-1.5">
-                                <span>#{cls.rank}</span>
-                                {cls.awardTitle && (
-                                  <span className="px-2 py-0.5 rounded-full text-[10px] bg-amber-100 text-amber-800 border border-amber-200">
-                                    {cls.awardTitle}
+              {/* Class Collective Ranking (only shown when enabled in rules) */}
+              {latestPublishedRanking.rulesSnapshot?.enableClassRanking !== false &&
+                latestPublishedRanking.classRankings.length > 0 && (
+                  <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-xs">
+                    <div className="p-4 border-b border-slate-100">
+                      <h4 className="font-bold text-slate-900 text-sm">Bảng Xếp Hạng Tập Thể Lớp</h4>
+                    </div>
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-left text-xs text-slate-600">
+                        <thead className="bg-slate-50 uppercase font-semibold text-slate-500 border-b border-slate-200">
+                          <tr>
+                            <th className="py-3 px-4">Hạng / Giải</th>
+                            <th className="py-3 px-4">Lớp</th>
+                            <th className="py-3 px-4">Tham gia</th>
+                            <th className="py-3 px-4">LT Bình quân</th>
+                            <th className="py-3 px-4">Điểm thưởng</th>
+                            <th className="py-3 px-4 text-right">Điểm tổng hợp</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100">
+                          {latestPublishedRanking.classRankings.map((cls) => (
+                            <tr key={cls.classId} className={!cls.isEligible ? 'bg-slate-50/70 opacity-75' : 'hover:bg-slate-50'}>
+                              <td className="py-3 px-4 font-bold">
+                                {cls.isEligible ? (
+                                  <span className="inline-flex items-center gap-1.5">
+                                    <span>#{cls.rank}</span>
+                                    {cls.awardTitle && (
+                                      <span className="px-2 py-0.5 rounded-full text-[10px] bg-amber-100 text-amber-800 border border-amber-200">
+                                        {cls.awardTitle}
+                                      </span>
+                                    )}
                                   </span>
+                                ) : (
+                                  <span className="text-[11px] text-rose-600 font-semibold">Không đủ điều kiện</span>
                                 )}
-                              </span>
-                            ) : (
-                              <span className="text-[11px] text-rose-600 font-semibold">Không đủ điều kiện</span>
-                            )}
-                          </td>
-                          <td className="py-3 px-4 font-bold text-slate-900">Lớp {cls.className}</td>
-                          <td className="py-3 px-4">
-                            {cls.validParticipantCount}/{cls.fixedStudentCount} ({cls.participationRate.toFixed(1)}%)
-                          </td>
-                          <td className="py-3 px-4 font-semibold">{cls.theoreticalAverageScore.toFixed(2)}</td>
-                          <td className="py-3 px-4 text-emerald-700 font-bold">+{cls.participationBonus}</td>
-                          <td className="py-3 px-4 text-right font-black text-indigo-700">
-                            {cls.compositeScore.toFixed(2)} / {latestPublishedRanking.rulesSnapshot.theoreticalMaxScale + Math.max(...latestPublishedRanking.rulesSnapshot.bonusBrackets.map((b) => b.points), 10)}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              </div>
+                              </td>
+                              <td className="py-3 px-4 font-bold text-slate-900">Lớp {cls.className}</td>
+                              <td className="py-3 px-4">
+                                {cls.validParticipantCount}/{cls.fixedStudentCount} ({cls.participationRate.toFixed(1)}%)
+                              </td>
+                              <td className="py-3 px-4 font-semibold">{cls.theoreticalAverageScore.toFixed(2)}</td>
+                              <td className="py-3 px-4 text-emerald-700 font-bold">+{cls.participationBonus}</td>
+                              <td className="py-3 px-4 text-right font-black text-indigo-700">
+                                {cls.compositeScore.toFixed(2)} / {latestPublishedRanking.rulesSnapshot.theoreticalMaxScale + Math.max(...latestPublishedRanking.rulesSnapshot.bonusBrackets.map((b) => b.points), 10)}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                )}
 
               {/* Individual Ranking */}
               <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-xs">
-                <div className="p-4 border-b border-slate-100">
+                <div className="p-4 border-b border-slate-100 flex items-center justify-between gap-2">
                   <h4 className="font-bold text-slate-900 text-sm">Bảng Xếp Hạng Cá Nhân Chính Thức</h4>
+                  {latestPublishedRanking.rulesSnapshot?.enableClassRanking === false && (
+                    <span className="text-[11px] font-semibold text-slate-500">
+                      Chế độ chỉ xếp hạng cá nhân
+                    </span>
+                  )}
                 </div>
                 <div className="overflow-x-auto">
                   <table className="w-full text-left text-xs text-slate-600">

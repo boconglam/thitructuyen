@@ -771,20 +771,47 @@ export const LoginPage: React.FC = () => {
               </div>
             ) : (
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-                {/* Left Column: Official Individual Rankings */}
-                <div className="lg:col-span-5 bg-slate-900/90 border border-slate-800 rounded-3xl p-6 shadow-xl">
-                  <div className="flex items-center justify-between pb-3 border-b border-slate-800 mb-4">
+                {/* Left / Full Column: Official Individual Rankings */}
+                <div
+                  className={`${
+                    latestPublishedRanking.rulesSnapshot?.enableClassRanking !== false &&
+                    latestPublishedRanking.classRankings.length > 0
+                      ? 'lg:col-span-5'
+                      : 'lg:col-span-12'
+                  } bg-slate-900/90 border border-slate-800 rounded-3xl p-6 shadow-xl`}
+                >
+                  <div className="flex items-center justify-between pb-3 border-b border-slate-800 mb-4 gap-2 flex-wrap">
                     <div className="flex items-center gap-2">
                       <Award className="w-5 h-5 text-amber-400" />
                       <h3 className="font-extrabold text-sm text-white uppercase tracking-wider">
                         Xếp Hạng Cá Nhân Chính Thức
                       </h3>
                     </div>
-                    <span className="text-xs text-indigo-400 font-semibold">{latestPublishedRanking.title}</span>
+                    <span className="text-xs text-indigo-400 font-semibold">
+                      {latestPublishedRanking.title}
+                      {latestPublishedRanking.rulesSnapshot?.enableClassRanking === false
+                        ? ' • Chỉ xếp hạng cá nhân'
+                        : ''}
+                    </span>
                   </div>
 
-                  <div className="space-y-3">
-                    {latestPublishedRanking.individualRankings.slice(0, 8).map((ind, idx) => {
+                  <div
+                    className={
+                      latestPublishedRanking.rulesSnapshot?.enableClassRanking !== false &&
+                      latestPublishedRanking.classRankings.length > 0
+                        ? 'space-y-3'
+                        : 'grid grid-cols-1 md:grid-cols-2 gap-3'
+                    }
+                  >
+                    {latestPublishedRanking.individualRankings
+                      .slice(
+                        0,
+                        latestPublishedRanking.rulesSnapshot?.enableClassRanking !== false &&
+                          latestPublishedRanking.classRankings.length > 0
+                          ? 8
+                          : 16
+                      )
+                      .map((ind, idx) => {
                       const medal =
                         idx === 0 ? '🥇' : idx === 1 ? '🥈' : idx === 2 ? '🥉' : `#${ind.rank}`;
                       return (
@@ -825,66 +852,69 @@ export const LoginPage: React.FC = () => {
                   </div>
                 </div>
 
-                {/* Right Column: Official Class Collective Rankings */}
-                <div className="lg:col-span-7 bg-slate-900/90 border border-slate-800 rounded-3xl p-6 shadow-xl">
-                  <div className="flex items-center justify-between pb-3 border-b border-slate-800 mb-4">
-                    <div className="flex items-center gap-2">
-                      <Trophy className="w-5 h-5 text-amber-400" />
-                      <h3 className="font-extrabold text-sm text-white uppercase tracking-wider">
-                        Xếp Hạng Tập Thể Lớp ({latestPublishedRanking.rulesSnapshot.minParticipationRate}%+ tham gia)
-                      </h3>
+                {/* Right Column: Official Class Collective Rankings (only when enabled) */}
+                {latestPublishedRanking.rulesSnapshot?.enableClassRanking !== false &&
+                  latestPublishedRanking.classRankings.length > 0 && (
+                  <div className="lg:col-span-7 bg-slate-900/90 border border-slate-800 rounded-3xl p-6 shadow-xl">
+                    <div className="flex items-center justify-between pb-3 border-b border-slate-800 mb-4">
+                      <div className="flex items-center gap-2">
+                        <Trophy className="w-5 h-5 text-amber-400" />
+                        <h3 className="font-extrabold text-sm text-white uppercase tracking-wider">
+                          Xếp Hạng Tập Thể Lớp ({latestPublishedRanking.rulesSnapshot.minParticipationRate}%+ tham gia)
+                        </h3>
+                      </div>
+                      <span className="text-xs text-slate-400 font-mono">Năm học {currentAcademicYear.code}</span>
                     </div>
-                    <span className="text-xs text-slate-400 font-mono">Năm học {currentAcademicYear.code}</span>
-                  </div>
 
-                  <div className="overflow-x-auto">
-                    <table className="w-full text-left text-xs">
-                      <thead>
-                        <tr className="border-b border-slate-800 text-slate-400 uppercase tracking-wider">
-                          <th className="py-2.5 px-3">Hạng / Giải</th>
-                          <th className="py-2.5 px-3">Lớp</th>
-                          <th className="py-2.5 px-3">Tham gia</th>
-                          <th className="py-2.5 px-3">LT Bình quân</th>
-                          <th className="py-2.5 px-3">Thưởng</th>
-                          <th className="py-2.5 px-3 text-right">Tổng hợp (/110)</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-slate-800/60">
-                        {latestPublishedRanking.classRankings.map((cls) => (
-                          <tr key={cls.classId} className="hover:bg-slate-800/40 transition-colors">
-                            <td className="py-3 px-3 font-black">
-                              {cls.isEligible ? (
-                                <div className="flex items-center gap-1.5 flex-wrap">
-                                  <span className="text-amber-300">#{cls.rank}</span>
-                                  {cls.awardTitle && (
-                                    <span className="px-2 py-0.5 rounded-full text-[10px] bg-amber-500/20 text-amber-300 border border-amber-500/30">
-                                      {cls.awardTitle}
-                                    </span>
-                                  )}
-                                </div>
-                              ) : (
-                                <span className="text-[11px] text-rose-400">Không đủ ĐK</span>
-                              )}
-                            </td>
-                            <td className="py-3 px-3 font-bold text-white">Lớp {cls.className}</td>
-                            <td className="py-3 px-3 text-slate-300">
-                              {cls.validParticipantCount}/{cls.fixedStudentCount} ({cls.participationRate.toFixed(1)}%)
-                            </td>
-                            <td className="py-3 px-3 font-bold text-indigo-300">
-                              {cls.theoreticalAverageScore.toFixed(2)}
-                            </td>
-                            <td className="py-3 px-3 text-emerald-400 font-bold">
-                              +{cls.participationBonus}
-                            </td>
-                            <td className="py-3 px-3 text-right font-black text-amber-400">
-                              {cls.compositeScore.toFixed(2)} đ
-                            </td>
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-left text-xs">
+                        <thead>
+                          <tr className="border-b border-slate-800 text-slate-400 uppercase tracking-wider">
+                            <th className="py-2.5 px-3">Hạng / Giải</th>
+                            <th className="py-2.5 px-3">Lớp</th>
+                            <th className="py-2.5 px-3">Tham gia</th>
+                            <th className="py-2.5 px-3">LT Bình quân</th>
+                            <th className="py-2.5 px-3">Thưởng</th>
+                            <th className="py-2.5 px-3 text-right">Tổng hợp (/110)</th>
                           </tr>
-                        ))}
-                      </tbody>
-                    </table>
+                        </thead>
+                        <tbody className="divide-y divide-slate-800/60">
+                          {latestPublishedRanking.classRankings.map((cls) => (
+                            <tr key={cls.classId} className="hover:bg-slate-800/40 transition-colors">
+                              <td className="py-3 px-3 font-black">
+                                {cls.isEligible ? (
+                                  <div className="flex items-center gap-1.5 flex-wrap">
+                                    <span className="text-amber-300">#{cls.rank}</span>
+                                    {cls.awardTitle && (
+                                      <span className="px-2 py-0.5 rounded-full text-[10px] bg-amber-500/20 text-amber-300 border border-amber-500/30">
+                                        {cls.awardTitle}
+                                      </span>
+                                    )}
+                                  </div>
+                                ) : (
+                                  <span className="text-[11px] text-rose-400">Không đủ ĐK</span>
+                                )}
+                              </td>
+                              <td className="py-3 px-3 font-bold text-white">Lớp {cls.className}</td>
+                              <td className="py-3 px-3 text-slate-300">
+                                {cls.validParticipantCount}/{cls.fixedStudentCount} ({cls.participationRate.toFixed(1)}%)
+                              </td>
+                              <td className="py-3 px-3 font-bold text-indigo-300">
+                                {cls.theoreticalAverageScore.toFixed(2)}
+                              </td>
+                              <td className="py-3 px-3 text-emerald-400 font-bold">
+                                +{cls.participationBonus}
+                              </td>
+                              <td className="py-3 px-3 text-right font-black text-amber-400">
+                                {cls.compositeScore.toFixed(2)} đ
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
                   </div>
-                </div>
+                )}
               </div>
             )}
           </div>

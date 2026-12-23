@@ -1223,6 +1223,7 @@ export const initialMoodleConfig: MoodleSyncConfig = {
 };
 
 export const initialRankingRules: RankingRuleConfig = {
+  enableClassRanking: true,
   minParticipationRate: 75,
   minParticipationStrictGreater: true,
   theoreticalMaxScale: 100,

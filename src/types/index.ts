@@ -305,6 +305,7 @@ export interface PrizeConfig {
 }
 
 export interface RankingRuleConfig {
+  enableClassRanking?: boolean; // Tùy chọn có/không xếp hạng theo tập thể lớp (mặc định: true)
   minParticipationRate: number; // Default: 75 (strictly > 75% unless minParticipationStrictGreater is false)
   minParticipationStrictGreater: boolean;
   theoreticalMaxScale: number; // Default: 100 (so composite max = 100 + 10 = 110)
