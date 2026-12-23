@@ -126,6 +126,36 @@ service cloud.firestore {
         && (!('_syncedAt' in data) || (data._syncedAt is string && data._syncedAt.size() <= 64));
     }
 
+    function isValidStudyTopicDoc(data) {
+      return data.keys().hasAll(['id', 'title', 'subject', 'grade', 'author', 'isPublished'])
+        && data.keys().hasOnly([
+          'id', 'title', 'subject', 'grade', 'description',
+          'docCount', 'videoCount', 'tags', 'updatedAt', 'author',
+          'isPublished', 'materials', '_syncedAt'
+        ])
+        && data.id is string && data.id.size() >= 1 && data.id.size() <= 128
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 240
+        && data.subject is string && data.subject.size() >= 1 && data.subject.size() <= 100
+        && data.grade is int && data.grade >= 1 && data.grade <= 12
+        && data.author is string && data.author.size() >= 1 && data.author.size() <= 160
+        && data.isPublished is bool
+        && (!('description' in data) || (data.description is string && data.description.size() <= 1000))
+        && (!('docCount' in data) || (data.docCount is int && data.docCount >= 0 && data.docCount <= 100))
+        && (!('videoCount' in data) || (data.videoCount is int && data.videoCount >= 0 && data.videoCount <= 100))
+        && (!('updatedAt' in data) || (data.updatedAt is string && data.updatedAt.size() <= 64))
+        && (!('tags' in data) || (data.tags is list && data.tags.size() <= 20 && (data.tags.size() == 0 || data.tags[0] is string)))
+        && (!('materials' in data) || (
+          data.materials is list
+          && data.materials.size() <= 50
+          && (data.materials.size() == 0 || (
+            data.materials[0] is map
+            && data.materials[0].url is string
+            && data.materials[0].url.size() <= 1000
+          ))
+        ))
+        && (!('_syncedAt' in data) || (data._syncedAt is string && data._syncedAt.size() <= 64));
+    }
+
     // ==================== COLLECTION RULES ====================
     match /admins/{uid} {
       allow get: if isValidId(uid) && isSignedInVerified() && (request.auth.uid == uid || isSuperAdmin());
@@ -244,6 +274,14 @@ service cloud.firestore {
     match /attempts/{attemptId} {
       allow read: if isApprovedTeacher();
       allow create, update, delete: if isValidId(attemptId) && isApprovedTeacher();
+    }
+
+    match /studyTopics/{topicId} {
+      allow get: if isValidId(topicId) && (isApprovedTeacher() || resource.data.isPublished == true);
+      allow list: if isApprovedTeacher() || resource.data.isPublished == true;
+      allow create: if isValidId(topicId) && isApprovedTeacher() && isValidStudyTopicDoc(incoming()) && incoming().id == topicId;
+      allow update: if isValidId(topicId) && isApprovedTeacher() && isValidStudyTopicDoc(incoming()) && incoming().id == existing().id;
+      allow delete: if isValidId(topicId) && isApprovedTeacher();
     }
 
     match /auditLogs/{logId} {

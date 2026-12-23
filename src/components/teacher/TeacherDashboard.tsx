@@ -1,12 +1,13 @@
 import React, { useState } from 'react';
-import { HelpCircle, FileText, Radio, BarChart3, School } from 'lucide-react';
+import { HelpCircle, FileText, Radio, BarChart3, School, Library } from 'lucide-react';
 import { QuestionBankManagement } from './QuestionBankManagement';
 import { ExamManagement } from './ExamManagement';
 import { LiveProctorMonitor } from './LiveProctorMonitor';
 import { ReportsAndAnalytics } from '../reports/ReportsAndAnalytics';
 import { HomeroomClassManagement } from './HomeroomClassManagement';
+import { StudyTopicManagement } from './StudyTopicManagement';
 
-type TeacherTab = 'homeroom' | 'exams' | 'questions' | 'proctor' | 'reports';
+type TeacherTab = 'homeroom' | 'exams' | 'questions' | 'studyTopics' | 'proctor' | 'reports';
 
 export const TeacherDashboard: React.FC = () => {
   const [activeTab, setActiveTab] = useState<TeacherTab>('homeroom');
@@ -15,6 +16,7 @@ export const TeacherDashboard: React.FC = () => {
     { id: 'homeroom', label: 'Quản trị Lớp chủ nhiệm & Báo cáo lớp', icon: School },
     { id: 'exams', label: 'Quản lý Cuộc thi & Đề thi', icon: FileText },
     { id: 'questions', label: 'Ngân hàng Câu hỏi', icon: HelpCircle },
+    { id: 'studyTopics', label: 'Chuyên đề & Học liệu', icon: Library },
     { id: 'proctor', label: 'Phòng Giám thị Trực tiếp', icon: Radio },
     { id: 'reports', label: 'Báo cáo & Phân tích toàn trường', icon: BarChart3 },
   ];
@@ -48,6 +50,7 @@ export const TeacherDashboard: React.FC = () => {
       {activeTab === 'homeroom' && <HomeroomClassManagement />}
       {activeTab === 'exams' && <ExamManagement />}
       {activeTab === 'questions' && <QuestionBankManagement />}
+      {activeTab === 'studyTopics' && <StudyTopicManagement />}
       {activeTab === 'proctor' && <LiveProctorMonitor />}
       {activeTab === 'reports' && <ReportsAndAnalytics />}
     </div>

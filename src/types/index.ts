@@ -234,6 +234,7 @@ export type AuditModule =
   | 'TEACHER' 
   | 'SUBJECT'
   | 'ACADEMIC_YEAR' 
+  | 'TOPIC'
   | 'SYSTEM' 
   | 'PROCTORING';
 
@@ -250,6 +251,21 @@ export interface AuditLog {
   status: 'SUCCESS' | 'WARNING' | 'DANGER';
 }
 
+export type LearningMaterialType = 'youtube' | 'website' | 'document' | 'video';
+
+export interface LearningMaterial {
+  id: string;
+  title: string;
+  type: LearningMaterialType;
+  url: string;
+  embedUrl?: string;
+  sourceName?: string;
+  durationOrSize?: string;
+  description?: string;
+  addedAt: string;
+  addedBy?: string;
+}
+
 export interface StudyTopic {
   id: string;
   title: string;
@@ -261,6 +277,8 @@ export interface StudyTopic {
   tags: string[];
   updatedAt: string;
   author: string;
+  isPublished?: boolean;
+  materials?: LearningMaterial[];
 }
 
 export interface ClassRanking {

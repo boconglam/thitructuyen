@@ -21,6 +21,7 @@ import {
   RankingRuleConfig,
   PublishedRankingSnapshot,
   SubjectItem,
+  LearningMaterial,
 } from '../types';
 import {
   initialUsers,
@@ -40,6 +41,7 @@ import {
   initialSubjects,
 } from '../data/initialData';
 import { calculateContestRankings } from '../utils/rankingEngine';
+import { resolveEmbedMaterial } from '../utils/embedHelper';
 import {
   uploadStateToFirebase,
   syncSuperAdminDoc,
@@ -51,6 +53,9 @@ import {
   deleteUserAndEmailAccountInFirestore,
   upsertSubjectInFirestore,
   deleteSubjectInFirestore,
+  upsertStudyTopicInFirestore,
+  deleteStudyTopicInFirestore,
+  fetchStudyTopicsFromFirestore,
   saveRankingRulesToFirestore,
   savePublishedRankingsToFirestore,
   buildDefaultPermissions,
@@ -215,6 +220,21 @@ interface AppContextType {
 
   // Topics & Rankings
   studyTopics: StudyTopic[];
+  addStudyTopic: (
+    topic: Omit<StudyTopic, 'id' | 'docCount' | 'videoCount' | 'updatedAt'>
+  ) => StudyTopic;
+  updateStudyTopic: (id: string, updates: Partial<Omit<StudyTopic, 'id'>>) => void;
+  deleteStudyTopic: (id: string) => void;
+  addLearningMaterial: (
+    topicId: string,
+    material: Omit<LearningMaterial, 'id' | 'addedAt'>
+  ) => { success: boolean; message: string; material?: LearningMaterial };
+  updateLearningMaterial: (
+    topicId: string,
+    materialId: string,
+    updates: Partial<Omit<LearningMaterial, 'id' | 'addedAt'>>
+  ) => { success: boolean; message: string };
+  deleteLearningMaterial: (topicId: string, materialId: string) => void;
   classRankings: ClassRanking[];
   rankingRules: RankingRuleConfig;
   updateRankingRules: (rules: RankingRuleConfig) => void;
@@ -344,7 +364,17 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
   const [studyTopics, setStudyTopics] = useState<StudyTopic[]>(() => {
     const saved = localStorage.getItem(`${STORAGE_KEY}_studyTopics`);
-    return saved ? JSON.parse(saved) : initialStudyTopics;
+    if (!saved) return initialStudyTopics;
+    try {
+      const parsed: StudyTopic[] = JSON.parse(saved);
+      return parsed.map((t) => ({
+        ...t,
+        isPublished: t.isPublished !== false,
+        materials: Array.isArray(t.materials) ? t.materials : [],
+      }));
+    } catch {
+      return initialStudyTopics;
+    }
   });
 
   const [classRankings, setClassRankings] = useState<ClassRanking[]>(() => {
@@ -377,10 +407,22 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   const [firebaseStatus, setFirebaseStatus] = useState<'connected' | 'syncing' | 'synced' | 'error' | 'disconnected'>('connected');
   const [lastFirebaseSync, setLastFirebaseSync] = useState<string | null>(null);
 
-  // Initial connection check on mount
+  // Initial connection check & published study topics hydration on mount
   useEffect(() => {
     testFirestoreConnection().then((connected) => {
       setFirebaseStatus(connected ? 'connected' : 'disconnected');
+      if (connected) {
+        fetchStudyTopicsFromFirestore(Boolean(auth.currentUser)).then((remoteTopics) => {
+          if (remoteTopics.length > 0) {
+            setStudyTopics((prev) => {
+              const map = new Map<string, StudyTopic>();
+              prev.forEach((t) => map.set(t.id, t));
+              remoteTopics.forEach((rt) => map.set(rt.id, rt));
+              return Array.from(map.values());
+            });
+          }
+        });
+      }
     });
   }, []);
 
@@ -390,6 +432,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       const res = await uploadStateToFirebase({
         users,
         subjects,
+        studyTopics,
         academicYears,
         classes,
         teachers,
@@ -448,6 +491,9 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   useEffect(() => {
     localStorage.setItem(`${STORAGE_KEY}_auditLogs`, JSON.stringify(auditLogs));
   }, [auditLogs]);
+  useEffect(() => {
+    localStorage.setItem(`${STORAGE_KEY}_studyTopics`, JSON.stringify(studyTopics));
+  }, [studyTopics]);
   useEffect(() => {
     localStorage.setItem(`${STORAGE_KEY}_moodleConfig`, JSON.stringify(moodleConfig));
   }, [moodleConfig]);
@@ -1180,6 +1226,226 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       });
     }
     logAction('DELETE', 'SUBJECT', `Xóa hàng loạt ${subjectIds.length} môn học.`);
+  };
+
+  // Study Topics & Learning Materials
+  const computeMaterialCounts = (materials: LearningMaterial[]) => {
+    const videoCount = materials.filter((m) => m.type === 'youtube' || m.type === 'video').length;
+    const docCount = materials.filter((m) => m.type === 'document' || m.type === 'website').length;
+    return { videoCount, docCount };
+  };
+
+  const addStudyTopic = (
+    topicData: Omit<StudyTopic, 'id' | 'docCount' | 'videoCount' | 'updatedAt'>
+  ): StudyTopic => {
+    const materials = Array.isArray(topicData.materials) ? topicData.materials : [];
+    const { videoCount, docCount } = computeMaterialCounts(materials);
+    const newTopic: StudyTopic = {
+      ...topicData,
+      id: `top-${Date.now()}`,
+      title: topicData.title.trim(),
+      subject: topicData.subject.trim(),
+      grade: Number(topicData.grade) || 12,
+      description: topicData.description.trim(),
+      tags: Array.isArray(topicData.tags) ? topicData.tags : [],
+      author: topicData.author.trim() || (currentUser?.fullName ?? 'Giáo viên'),
+      isPublished: topicData.isPublished !== false,
+      materials,
+      docCount,
+      videoCount,
+      updatedAt: new Date().toISOString().slice(0, 10),
+    };
+    setStudyTopics((prev) => [newTopic, ...prev]);
+    if (auth.currentUser) {
+      void upsertStudyTopicInFirestore(newTopic).catch((err) =>
+        console.warn('Firestore addStudyTopic sync warning:', err)
+      );
+    }
+    logAction('CREATE', 'TOPIC', `Tạo chuyên đề mới: ${newTopic.title} (${newTopic.subject} - Khối ${newTopic.grade})`);
+    return newTopic;
+  };
+
+  const updateStudyTopic = (id: string, updates: Partial<Omit<StudyTopic, 'id'>>) => {
+    let updatedRecord: StudyTopic | null = null;
+    setStudyTopics((prev) =>
+      prev.map((t) => {
+        if (t.id !== id) return t;
+        const nextMaterials = updates.materials !== undefined ? updates.materials : t.materials || [];
+        const counts = computeMaterialCounts(nextMaterials);
+        updatedRecord = {
+          ...t,
+          ...updates,
+          materials: nextMaterials,
+          docCount: nextMaterials.length > 0 ? counts.docCount : updates.docCount ?? 0,
+          videoCount: nextMaterials.length > 0 ? counts.videoCount : updates.videoCount ?? 0,
+          updatedAt: new Date().toISOString().slice(0, 10),
+        };
+        return updatedRecord;
+      })
+    );
+    if (updatedRecord && auth.currentUser) {
+      void upsertStudyTopicInFirestore(updatedRecord).catch((err) =>
+        console.warn('Firestore updateStudyTopic sync warning:', err)
+      );
+    }
+    logAction('UPDATE', 'TOPIC', `Cập nhật chuyên đề ID: ${id}`);
+  };
+
+  const deleteStudyTopic = (id: string) => {
+    const target = studyTopics.find((t) => t.id === id);
+    if (!target) return;
+    setStudyTopics((prev) => prev.filter((t) => t.id !== id));
+    if (auth.currentUser) {
+      void deleteStudyTopicInFirestore(id).catch((err) =>
+        console.warn('Firestore deleteStudyTopic sync warning:', err)
+      );
+    }
+    logAction('DELETE', 'TOPIC', `Xóa chuyên đề: ${target.title}`);
+  };
+
+  const addLearningMaterial = (
+    topicId: string,
+    materialData: Omit<LearningMaterial, 'id' | 'addedAt'>
+  ): { success: boolean; message: string; material?: LearningMaterial } => {
+    const targetTopic = studyTopics.find((t) => t.id === topicId);
+    if (!targetTopic) {
+      return { success: false, message: 'Không tìm thấy chuyên đề.' };
+    }
+    const cleanTitle = materialData.title.trim();
+    if (!cleanTitle) {
+      return { success: false, message: 'Vui lòng nhập tiêu đề học liệu.' };
+    }
+    const resolved = resolveEmbedMaterial(materialData.url, materialData.type);
+    if (!resolved.valid) {
+      return { success: false, message: resolved.error || 'Liên kết học liệu không hợp lệ.' };
+    }
+
+    const newMaterial: LearningMaterial = {
+      id: `mat-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      title: cleanTitle,
+      type: materialData.type || resolved.detectedType,
+      url: resolved.normalizedUrl,
+      embedUrl: resolved.embedUrl,
+      sourceName: materialData.sourceName?.trim() || resolved.sourceName,
+      durationOrSize: materialData.durationOrSize?.trim() || undefined,
+      description: materialData.description?.trim() || undefined,
+      addedAt: new Date().toISOString().slice(0, 10),
+      addedBy: materialData.addedBy?.trim() || currentUser?.fullName || 'Giáo viên',
+    };
+
+    const nextMaterials = [newMaterial, ...(targetTopic.materials || [])];
+    const counts = computeMaterialCounts(nextMaterials);
+    const updatedTopic: StudyTopic = {
+      ...targetTopic,
+      materials: nextMaterials,
+      docCount: counts.docCount,
+      videoCount: counts.videoCount,
+      updatedAt: new Date().toISOString().slice(0, 10),
+    };
+
+    setStudyTopics((prev) => prev.map((t) => (t.id === topicId ? updatedTopic : t)));
+    if (auth.currentUser) {
+      void upsertStudyTopicInFirestore(updatedTopic).catch((err) =>
+        console.warn('Firestore addLearningMaterial sync warning:', err)
+      );
+    }
+    logAction(
+      'CREATE',
+      'TOPIC',
+      `Thêm học liệu "${newMaterial.title}" (${newMaterial.sourceName || newMaterial.type}) vào chuyên đề "${targetTopic.title}".`
+    );
+    return { success: true, message: `Đã thêm học liệu "${newMaterial.title}".`, material: newMaterial };
+  };
+
+  const updateLearningMaterial = (
+    topicId: string,
+    materialId: string,
+    updates: Partial<Omit<LearningMaterial, 'id' | 'addedAt'>>
+  ): { success: boolean; message: string } => {
+    const targetTopic = studyTopics.find((t) => t.id === topicId);
+    if (!targetTopic) {
+      return { success: false, message: 'Không tìm thấy chuyên đề.' };
+    }
+    const currentMaterials = targetTopic.materials || [];
+    const existingMat = currentMaterials.find((m) => m.id === materialId);
+    if (!existingMat) {
+      return { success: false, message: 'Không tìm thấy học liệu cần sửa.' };
+    }
+
+    const nextTitle = (updates.title ?? existingMat.title).trim();
+    if (!nextTitle) {
+      return { success: false, message: 'Tiêu đề học liệu không được để trống.' };
+    }
+
+    const nextRawUrl = updates.url !== undefined ? updates.url : existingMat.url;
+    const nextPreferredType = updates.type ?? existingMat.type;
+    const resolved = resolveEmbedMaterial(nextRawUrl, nextPreferredType);
+    if (!resolved.valid) {
+      return { success: false, message: resolved.error || 'Liên kết học liệu không hợp lệ.' };
+    }
+
+    const updatedMat: LearningMaterial = {
+      ...existingMat,
+      ...updates,
+      title: nextTitle,
+      type: nextPreferredType || resolved.detectedType,
+      url: resolved.normalizedUrl,
+      embedUrl: resolved.embedUrl,
+      sourceName: updates.sourceName?.trim() || resolved.sourceName,
+      durationOrSize:
+        updates.durationOrSize !== undefined
+          ? updates.durationOrSize.trim() || undefined
+          : existingMat.durationOrSize,
+      description:
+        updates.description !== undefined
+          ? updates.description.trim() || undefined
+          : existingMat.description,
+    };
+
+    const nextMaterials = currentMaterials.map((m) => (m.id === materialId ? updatedMat : m));
+    const counts = computeMaterialCounts(nextMaterials);
+    const updatedTopic: StudyTopic = {
+      ...targetTopic,
+      materials: nextMaterials,
+      docCount: counts.docCount,
+      videoCount: counts.videoCount,
+      updatedAt: new Date().toISOString().slice(0, 10),
+    };
+
+    setStudyTopics((prev) => prev.map((t) => (t.id === topicId ? updatedTopic : t)));
+    if (auth.currentUser) {
+      void upsertStudyTopicInFirestore(updatedTopic).catch((err) =>
+        console.warn('Firestore updateLearningMaterial sync warning:', err)
+      );
+    }
+    logAction('UPDATE', 'TOPIC', `Cập nhật học liệu "${updatedMat.title}" trong chuyên đề "${targetTopic.title}".`);
+    return { success: true, message: `Đã cập nhật học liệu "${updatedMat.title}".` };
+  };
+
+  const deleteLearningMaterial = (topicId: string, materialId: string) => {
+    const targetTopic = studyTopics.find((t) => t.id === topicId);
+    if (!targetTopic) return;
+    const currentMaterials = targetTopic.materials || [];
+    const removed = currentMaterials.find((m) => m.id === materialId);
+    const nextMaterials = currentMaterials.filter((m) => m.id !== materialId);
+    const counts = computeMaterialCounts(nextMaterials);
+    const updatedTopic: StudyTopic = {
+      ...targetTopic,
+      materials: nextMaterials,
+      docCount: counts.docCount,
+      videoCount: counts.videoCount,
+      updatedAt: new Date().toISOString().slice(0, 10),
+    };
+
+    setStudyTopics((prev) => prev.map((t) => (t.id === topicId ? updatedTopic : t)));
+    if (auth.currentUser) {
+      void upsertStudyTopicInFirestore(updatedTopic).catch((err) =>
+        console.warn('Firestore deleteLearningMaterial sync warning:', err)
+      );
+    }
+    if (removed) {
+      logAction('DELETE', 'TOPIC', `Xóa học liệu "${removed.title}" khỏi chuyên đề "${targetTopic.title}".`);
+    }
   };
 
   // Classes
@@ -2219,6 +2485,12 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         auditLogs,
         logAction,
         studyTopics,
+        addStudyTopic,
+        updateStudyTopic,
+        deleteStudyTopic,
+        addLearningMaterial,
+        updateLearningMaterial,
+        deleteLearningMaterial,
         classRankings,
         rankingRules,
         updateRankingRules,

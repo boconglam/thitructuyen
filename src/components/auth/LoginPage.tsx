@@ -1,7 +1,8 @@
 import React, { useState, useEffect } from 'react';
 import { useApp } from '../../context/AppContext';
-import { Exam, StudyTopic, Student, CollectiveRankingScope } from '../../types';
+import { Exam, StudyTopic, LearningMaterial, Student, CollectiveRankingScope } from '../../types';
 import { formatDurationSeconds, groupClassRankingsByScope } from '../../utils/rankingEngine';
+import { EmbeddedMaterialViewer } from '../common/EmbeddedMaterialViewer';
 import {
   ShieldCheck,
   Lock,
@@ -35,6 +36,9 @@ import {
   Camera,
   Layers,
   UserPlus,
+  Youtube,
+  Globe,
+  ExternalLink,
 } from 'lucide-react';
 
 type PortalTab = 'exams' | 'topics' | 'rankings' | 'lookup' | 'moodle' | 'login';
@@ -89,7 +93,8 @@ export const LoginPage: React.FC = () => {
 
   // Study Topic preview modal
   const [selectedTopic, setSelectedTopic] = useState<StudyTopic | null>(null);
-  const [topicNotice, setTopicNotice] = useState<string | null>(null);
+  const [selectedTopicMaterial, setSelectedTopicMaterial] = useState<LearningMaterial | null>(null);
+  const visibleStudyTopics = studyTopics.filter((t) => t.isPublished !== false);
 
   // Candidate Identity Verification Modal State
   const [pendingExam, setPendingExam] = useState<Exam | null>(null);
@@ -673,70 +678,86 @@ export const LoginPage: React.FC = () => {
               </div>
 
               <div className="px-3.5 py-1.5 rounded-full bg-indigo-500/10 text-indigo-300 text-xs font-semibold border border-indigo-500/20">
-                Tổng cộng {studyTopics.length} chuyên đề trọng tâm
+                Tổng cộng {visibleStudyTopics.length} chuyên đề trọng tâm
               </div>
             </div>
 
             {/* Topics Grid */}
             <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
-              {studyTopics.map((topic) => (
-                <div
-                  key={topic.id}
-                  className="bg-slate-900/90 border border-slate-800 hover:border-indigo-500/50 rounded-3xl p-6 shadow-xl flex flex-col justify-between group transition-all"
-                >
-                  <div>
-                    <div className="flex items-center justify-between mb-3">
-                      <span className="px-2.5 py-1 rounded-lg text-xs font-bold bg-indigo-500/20 text-indigo-300 border border-indigo-500/30">
-                        {topic.subject} • Khối {topic.grade}
-                      </span>
-                      <span className="text-[11px] text-slate-400 font-mono">
-                        Cập nhật: {topic.updatedAt}
-                      </span>
-                    </div>
+              {visibleStudyTopics.map((topic) => {
+                const materials = topic.materials || [];
+                const vidCount =
+                  materials.length > 0
+                    ? materials.filter((m) => m.type === 'youtube' || m.type === 'video').length
+                    : topic.videoCount;
+                const docWebCount =
+                  materials.length > 0
+                    ? materials.filter((m) => m.type === 'document' || m.type === 'website').length
+                    : topic.docCount;
 
-                    <h3 className="font-extrabold text-base text-white group-hover:text-indigo-300 transition-colors mb-2">
-                      {topic.title}
-                    </h3>
-                    <p className="text-xs text-slate-400 leading-relaxed mb-4">
-                      {topic.description}
-                    </p>
-
-                    <div className="flex flex-wrap gap-1.5 mb-4">
-                      {topic.tags.map((tag, idx) => (
-                        <span
-                          key={idx}
-                          className="px-2 py-0.5 rounded-md text-[10px] font-medium bg-slate-800 text-slate-300 border border-slate-700"
-                        >
-                          #{tag}
+                return (
+                  <div
+                    key={topic.id}
+                    className="bg-slate-900/90 border border-slate-800 hover:border-indigo-500/50 rounded-3xl p-6 shadow-xl flex flex-col justify-between group transition-all"
+                  >
+                    <div>
+                      <div className="flex items-center justify-between mb-3">
+                        <span className="px-2.5 py-1 rounded-lg text-xs font-bold bg-indigo-500/20 text-indigo-300 border border-indigo-500/30">
+                          {topic.subject} • Khối {topic.grade}
                         </span>
-                      ))}
+                        <span className="text-[11px] text-slate-400 font-mono">
+                          Cập nhật: {topic.updatedAt}
+                        </span>
+                      </div>
+
+                      <h3 className="font-extrabold text-base text-white group-hover:text-indigo-300 transition-colors mb-2">
+                        {topic.title}
+                      </h3>
+                      <p className="text-xs text-slate-400 leading-relaxed mb-4">
+                        {topic.description}
+                      </p>
+
+                      <div className="flex flex-wrap gap-1.5 mb-4">
+                        {topic.tags.map((tag, idx) => (
+                          <span
+                            key={idx}
+                            className="px-2 py-0.5 rounded-md text-[10px] font-medium bg-slate-800 text-slate-300 border border-slate-700"
+                          >
+                            #{tag}
+                          </span>
+                        ))}
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-2 p-3 rounded-2xl bg-slate-950/60 border border-slate-800 text-xs text-slate-300 mb-4">
+                        <div className="flex items-center gap-1.5">
+                          <FileText className="w-4 h-4 text-sky-400" />
+                          <span>{docWebCount} tài liệu / web</span>
+                        </div>
+                        <div className="flex items-center gap-1.5">
+                          <Video className="w-4 h-4 text-rose-400" />
+                          <span>{vidCount} video bài giảng</span>
+                        </div>
+                      </div>
                     </div>
 
-                    <div className="grid grid-cols-2 gap-2 p-3 rounded-2xl bg-slate-950/60 border border-slate-800 text-xs text-slate-300 mb-4">
-                      <div className="flex items-center gap-1.5">
-                        <FileText className="w-4 h-4 text-sky-400" />
-                        <span>{topic.docCount} tài liệu PDF</span>
-                      </div>
-                      <div className="flex items-center gap-1.5">
-                        <Video className="w-4 h-4 text-rose-400" />
-                        <span>{topic.videoCount} video bài giảng</span>
-                      </div>
+                    <div className="pt-4 border-t border-slate-800 flex items-center justify-between">
+                      <span className="text-[11px] text-slate-400 font-medium">
+                        Biên soạn: <strong className="text-slate-200">{topic.author}</strong>
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedTopic(topic);
+                          setSelectedTopicMaterial((topic.materials && topic.materials[0]) || null);
+                        }}
+                        className="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-indigo-600 text-xs font-semibold text-slate-200 hover:text-white transition-all cursor-pointer"
+                      >
+                        Xem học liệu ({materials.length}) →
+                      </button>
                     </div>
                   </div>
-
-                  <div className="pt-4 border-t border-slate-800 flex items-center justify-between">
-                    <span className="text-[11px] text-slate-400 font-medium">
-                      Biên soạn: <strong className="text-slate-200">{topic.author}</strong>
-                    </span>
-                    <button
-                      onClick={() => setSelectedTopic(topic)}
-                      className="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-indigo-600 text-xs font-semibold text-slate-200 hover:text-white transition-all cursor-pointer"
-                    >
-                      Xem chi tiết →
-                    </button>
-                  </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           </div>
         )}
@@ -1807,21 +1828,22 @@ export const LoginPage: React.FC = () => {
         </div>
       )}
 
-      {/* Topic Preview Modal */}
+      {/* Topic Preview & Embedded Learning Materials Modal */}
       {selectedTopic && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/85 backdrop-blur-sm">
-          <div className="bg-slate-900 rounded-3xl border border-slate-700 max-w-2xl w-full p-6 sm:p-7 shadow-2xl text-slate-200">
-            <div className="flex items-center justify-between pb-4 border-b border-slate-800 mb-4">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/85 backdrop-blur-sm overflow-y-auto">
+          <div className="bg-slate-900 rounded-3xl border border-slate-700 max-w-4xl w-full p-6 sm:p-7 shadow-2xl text-slate-200 my-6 space-y-4">
+            <div className="flex items-center justify-between pb-4 border-b border-slate-800">
               <div>
                 <span className="text-xs font-bold text-indigo-400">
-                  {selectedTopic.subject} • Khối {selectedTopic.grade}
+                  {selectedTopic.subject} • Khối {selectedTopic.grade} • {selectedTopic.author}
                 </span>
                 <h3 className="text-lg font-bold text-white">{selectedTopic.title}</h3>
               </div>
               <button
+                type="button"
                 onClick={() => {
                   setSelectedTopic(null);
-                  setTopicNotice(null);
+                  setSelectedTopicMaterial(null);
                 }}
                 className="text-slate-400 hover:text-white p-2 rounded-lg hover:bg-slate-800 cursor-pointer"
               >
@@ -1829,56 +1851,97 @@ export const LoginPage: React.FC = () => {
               </button>
             </div>
 
-            {topicNotice && (
-              <div className="p-3 mb-4 rounded-xl bg-emerald-950/80 border border-emerald-500/40 text-xs text-emerald-300 flex items-center gap-2">
-                <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
-                <span>{topicNotice}</span>
+            {selectedTopic.description && (
+              <p className="text-xs text-slate-300 leading-relaxed">
+                {selectedTopic.description}
+              </p>
+            )}
+
+            {(selectedTopic.materials || []).length > 0 ? (
+              <div className="space-y-4">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  {(selectedTopic.materials || []).map((mat) => {
+                    const isSelected = selectedTopicMaterial?.id === mat.id;
+                    const IconComp =
+                      mat.type === 'youtube'
+                        ? Youtube
+                        : mat.type === 'video'
+                        ? Video
+                        : mat.type === 'document'
+                        ? FileText
+                        : Globe;
+                    return (
+                      <button
+                        key={mat.id}
+                        type="button"
+                        onClick={() => setSelectedTopicMaterial(mat)}
+                        className={`text-left p-3.5 rounded-2xl border transition-all cursor-pointer flex items-start gap-2.5 ${
+                          isSelected
+                            ? 'bg-indigo-600/20 border-indigo-400'
+                            : 'bg-slate-950/70 border-slate-800 hover:border-slate-600'
+                        }`}
+                      >
+                        <IconComp
+                          className={`w-4 h-4 mt-0.5 shrink-0 ${
+                            mat.type === 'youtube'
+                              ? 'text-rose-400'
+                              : mat.type === 'video'
+                              ? 'text-purple-400'
+                              : mat.type === 'document'
+                              ? 'text-sky-400'
+                              : 'text-emerald-400'
+                          }`}
+                        />
+                        <div className="min-w-0 flex-1">
+                          <div className="font-bold text-white text-xs line-clamp-1">
+                            {mat.title}
+                          </div>
+                          <div className="text-[10px] text-slate-400 mt-0.5 flex items-center gap-1.5">
+                            <span>{mat.sourceName || mat.type}</span>
+                            {mat.durationOrSize && <span>• {mat.durationOrSize}</span>}
+                          </div>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {selectedTopicMaterial && (
+                  <div className="space-y-2">
+                    {selectedTopicMaterial.description && (
+                      <p className="text-xs text-slate-300 bg-slate-950/60 px-3.5 py-2.5 rounded-xl border border-slate-800">
+                        {selectedTopicMaterial.description}
+                      </p>
+                    )}
+                    <EmbeddedMaterialViewer material={selectedTopicMaterial} theme="dark" />
+                  </div>
+                )}
+              </div>
+            ) : (
+              <div className="p-6 rounded-2xl bg-slate-950/60 border border-slate-800 text-center text-xs text-slate-400">
+                Chuyên đề này hiện chưa có học liệu đính kèm.
               </div>
             )}
 
-            <p className="text-xs text-slate-300 leading-relaxed mb-4">
-              {selectedTopic.description}
-            </p>
-
-            <div className="space-y-3 mb-6">
-              <div className="p-3.5 rounded-2xl bg-slate-950/70 border border-slate-800 text-xs flex items-center justify-between">
-                <div className="flex items-center gap-2.5">
-                  <FileText className="w-4 h-4 text-sky-400" />
-                  <div>
-                    <div className="font-bold text-white">Tài liệu PDF: Ma trận và Câu hỏi trọng tâm</div>
-                    <div className="text-[10px] text-slate-400">Dung lượng: 2.4 MB • Định dạng chuẩn THPT Quốc gia</div>
-                  </div>
-                </div>
-                <button
-                  onClick={() => setTopicNotice(`Đã sẵn sàng tải tài liệu: ${selectedTopic.title} (PDF 2.4 MB)`)}
-                  className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-[11px] font-semibold cursor-pointer"
+            <div className="flex items-center justify-between pt-2 border-t border-slate-800">
+              {selectedTopicMaterial ? (
+                <a
+                  href={selectedTopicMaterial.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 text-xs font-semibold text-indigo-400 hover:underline"
                 >
-                  Tải PDF
-                </button>
-              </div>
-
-              <div className="p-3.5 rounded-2xl bg-slate-950/70 border border-slate-800 text-xs flex items-center justify-between">
-                <div className="flex items-center gap-2.5">
-                  <Video className="w-4 h-4 text-rose-400" />
-                  <div>
-                    <div className="font-bold text-white">Video bài giảng: Kỹ năng giải nhanh trắc nghiệm</div>
-                    <div className="text-[10px] text-slate-400">Thời lượng: 35 phút • Giáo viên phụ trách: {selectedTopic.author}</div>
-                  </div>
-                </div>
-                <button
-                  onClick={() => setTopicNotice(`Đang kết nối luồng video bài giảng của ${selectedTopic.author}...`)}
-                  className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-[11px] font-semibold cursor-pointer"
-                >
-                  Xem video
-                </button>
-              </div>
-            </div>
-
-            <div className="flex justify-end">
+                  <ExternalLink className="w-3.5 h-3.5" />
+                  <span>Mở liên kết nguồn trong tab mới</span>
+                </a>
+              ) : (
+                <span />
+              )}
               <button
+                type="button"
                 onClick={() => {
                   setSelectedTopic(null);
-                  setTopicNotice(null);
+                  setSelectedTopicMaterial(null);
                 }}
                 className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-white cursor-pointer"
               >

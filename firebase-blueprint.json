@@ -221,6 +221,26 @@
         "status": { "type": "string" }
       },
       "required": ["id", "timestamp", "actorName", "action", "module"]
+    },
+    "StudyTopic": {
+      "title": "StudyTopic",
+      "description": "Chuyên đề ôn tập và danh sách học liệu nhúng (YouTube, Website, Tài liệu)",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "maxLength": 240 },
+        "subject": { "type": "string", "maxLength": 100 },
+        "grade": { "type": "number" },
+        "description": { "type": "string", "maxLength": 1000 },
+        "docCount": { "type": "number" },
+        "videoCount": { "type": "number" },
+        "tags": { "type": "array" },
+        "updatedAt": { "type": "string", "maxLength": 64 },
+        "author": { "type": "string", "maxLength": 160 },
+        "isPublished": { "type": "boolean" },
+        "materials": { "type": "array" }
+      },
+      "required": ["id", "title", "subject", "grade", "author", "isPublished"]
     }
   },
   "firestore": {
@@ -267,6 +287,10 @@
     "/attempts/{attemptId}": {
       "schema": { "$ref": "#/entities/ExamAttempt" },
       "description": "Bài thi thí sinh và nhật ký vi phạm an ninh"
+    },
+    "/studyTopics/{topicId}": {
+      "schema": { "$ref": "#/entities/StudyTopic" },
+      "description": "Chuyên đề ôn tập và học liệu nhúng (YouTube, Website, Tài liệu)"
     },
     "/auditLogs/{logId}": {
       "schema": { "$ref": "#/entities/AuditLog" },

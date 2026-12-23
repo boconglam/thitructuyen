@@ -7,6 +7,7 @@ import {
   getDoc,
   getDocs,
   query,
+  where,
   limit,
 } from 'firebase/firestore';
 import {
@@ -15,6 +16,8 @@ import {
   SubjectItem,
   RankingRuleConfig,
   PublishedRankingSnapshot,
+  StudyTopic,
+  LearningMaterial,
 } from '../types';
 import { db, handleFirestoreError, OperationType } from './firebase';
 
@@ -373,9 +376,135 @@ export async function savePublishedRankingsToFirestore(
   }
 }
 
+function sanitizeMaterialsForFirestore(materials?: LearningMaterial[]): Record<string, unknown>[] {
+  if (!Array.isArray(materials)) return [];
+  return materials.slice(0, 50).map((m) => {
+    const clean: Record<string, unknown> = {
+      id: clampStr(m.id, 128),
+      title: clampStr(m.title, 200),
+      type: m.type || 'website',
+      url: clampStr(m.url, 1000),
+      addedAt: clampStr(m.addedAt || new Date().toISOString().slice(0, 10), 64),
+    };
+    if (m.embedUrl) clean.embedUrl = clampStr(m.embedUrl, 1000);
+    if (m.sourceName) clean.sourceName = clampStr(m.sourceName, 120);
+    if (m.durationOrSize) clean.durationOrSize = clampStr(m.durationOrSize, 80);
+    if (m.description) clean.description = clampStr(m.description, 400);
+    if (m.addedBy) clean.addedBy = clampStr(m.addedBy, 160);
+    return clean;
+  });
+}
+
+function buildStudyTopicPayload(topic: StudyTopic, syncTimestamp?: string) {
+  const materials = Array.isArray(topic.materials) ? topic.materials : [];
+  const videoCount = Math.min(
+    100,
+    Math.trunc(
+      materials.length > 0
+        ? materials.filter((m) => m.type === 'youtube' || m.type === 'video').length
+        : Number(topic.videoCount || 0)
+    )
+  );
+  const docCount = Math.min(
+    100,
+    Math.trunc(
+      materials.length > 0
+        ? materials.filter((m) => m.type === 'document' || m.type === 'website').length
+        : Number(topic.docCount || 0)
+    )
+  );
+
+  const payload: Record<string, unknown> = {
+    id: clampStr(topic.id, 128),
+    title: clampStr(topic.title, 240),
+    subject: clampStr(topic.subject, 100),
+    grade: Math.max(1, Math.min(12, Math.trunc(Number(topic.grade) || 12))),
+    description: clampStr(topic.description || '', 1000),
+    docCount: Math.max(0, docCount),
+    videoCount: Math.max(0, videoCount),
+    tags: Array.isArray(topic.tags)
+      ? topic.tags.slice(0, 20).map((t) => clampStr(String(t), 50)).filter(Boolean)
+      : [],
+    updatedAt: clampStr(topic.updatedAt || new Date().toISOString().slice(0, 10), 64),
+    author: clampStr(topic.author || 'Giáo viên', 160),
+    isPublished: topic.isPublished !== false,
+    materials: sanitizeMaterialsForFirestore(materials),
+  };
+  if (syncTimestamp) payload._syncedAt = clampStr(syncTimestamp, 64);
+  return payload;
+}
+
+export async function upsertStudyTopicInFirestore(topic: StudyTopic): Promise<void> {
+  const docId = clampStr(topic.id, 128);
+  if (!docId) return;
+  const docPath = `studyTopics/${docId}`;
+  try {
+    await setDoc(doc(db, 'studyTopics', docId), buildStudyTopicPayload(topic));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, docPath);
+  }
+}
+
+export async function deleteStudyTopicInFirestore(topicId: string): Promise<void> {
+  const docId = clampStr(topicId, 128);
+  if (!docId) return;
+  const docPath = `studyTopics/${docId}`;
+  try {
+    await deleteDoc(doc(db, 'studyTopics', docId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, docPath);
+  }
+}
+
+export async function fetchStudyTopicsFromFirestore(
+  includeUnpublished = false
+): Promise<StudyTopic[]> {
+  const colPath = 'studyTopics';
+  try {
+    const q = includeUnpublished
+      ? query(collection(db, colPath), limit(150))
+      : query(collection(db, colPath), where('isPublished', '==', true), limit(100));
+    const snap = await getDocs(q);
+    return snap.docs.map((d) => {
+      const data = d.data();
+      const materials: LearningMaterial[] = Array.isArray(data.materials)
+        ? data.materials.map((m: any) => ({
+            id: String(m.id || `mat-${Math.random().toString(36).slice(2, 8)}`),
+            title: String(m.title || 'Học liệu'),
+            type: (m.type || 'website') as LearningMaterial['type'],
+            url: String(m.url || ''),
+            embedUrl: m.embedUrl ? String(m.embedUrl) : undefined,
+            sourceName: m.sourceName ? String(m.sourceName) : undefined,
+            durationOrSize: m.durationOrSize ? String(m.durationOrSize) : undefined,
+            description: m.description ? String(m.description) : undefined,
+            addedAt: String(m.addedAt || new Date().toISOString().slice(0, 10)),
+            addedBy: m.addedBy ? String(m.addedBy) : undefined,
+          }))
+        : [];
+      return {
+        id: String(data.id || d.id),
+        title: String(data.title || ''),
+        subject: String(data.subject || 'Toán học'),
+        grade: Number(data.grade || 12),
+        description: String(data.description || ''),
+        docCount: Number(data.docCount || 0),
+        videoCount: Number(data.videoCount || 0),
+        tags: Array.isArray(data.tags) ? data.tags.map(String) : [],
+        updatedAt: String(data.updatedAt || new Date().toISOString().slice(0, 10)),
+        author: String(data.author || 'Giáo viên'),
+        isPublished: data.isPublished !== false,
+        materials,
+      };
+    });
+  } catch {
+    return [];
+  }
+}
+
 export async function uploadStateToFirebase(state: {
   users?: User[];
   subjects?: SubjectItem[];
+  studyTopics?: StudyTopic[];
   academicYears?: any[];
   classes?: any[];
   students?: any[];
@@ -439,6 +568,17 @@ export async function uploadStateToFirebase(state: {
       }
     }
 
+    if (state.studyTopics && state.studyTopics.length > 0) {
+      for (const t of state.studyTopics) {
+        const docId = clampStr(t.id, 128);
+        if (docId) {
+          await setDoc(doc(db, 'studyTopics', docId), buildStudyTopicPayload(t, syncTimestamp), {
+            merge: true,
+          });
+        }
+      }
+    }
+
     // 2. Sync main collections
     const collectionsToSync: Array<{ name: string; items?: any[] }> = [
       { name: 'academicYears', items: state.academicYears },
@@ -470,7 +610,7 @@ export async function uploadStateToFirebase(state: {
 export async function loadStateFromFirebase() {
   try {
     const results: Record<string, any[]> = {};
-    const collectionsToLoad = ['subjects', 'academicYears', 'classes', 'students', 'teachers', 'questions', 'exams', 'attempts', 'auditLogs'];
+    const collectionsToLoad = ['subjects', 'studyTopics', 'academicYears', 'classes', 'students', 'teachers', 'questions', 'exams', 'attempts', 'auditLogs'];
 
     for (const colName of collectionsToLoad) {
       const snap = await getDocs(query(collection(db, colName), limit(250)));

@@ -1,7 +1,8 @@
 import React, { useState, useEffect } from 'react';
 import { useApp } from '../../context/AppContext';
-import { StudyTopic, CollectiveRankingScope } from '../../types';
+import { StudyTopic, LearningMaterial, CollectiveRankingScope } from '../../types';
 import { formatDurationSeconds, groupClassRankingsByScope } from '../../utils/rankingEngine';
+import { EmbeddedMaterialViewer } from '../common/EmbeddedMaterialViewer';
 import {
   FileText,
   Award,
@@ -13,6 +14,10 @@ import {
   Lock,
   CheckCircle2,
   X,
+  Youtube,
+  Globe,
+  Video,
+  ExternalLink,
 } from 'lucide-react';
 
 export const StudentPortal: React.FC = () => {
@@ -29,6 +34,7 @@ export const StudentPortal: React.FC = () => {
 
   const [activeTab, setActiveTab] = useState<'exams' | 'history' | 'rankings' | 'topics'>('exams');
   const [selectedTopic, setSelectedTopic] = useState<StudyTopic | null>(null);
+  const [activeMaterial, setActiveMaterial] = useState<LearningMaterial | null>(null);
   const [classScopeView, setClassScopeView] = useState<CollectiveRankingScope>(
     () => latestPublishedRanking?.rulesSnapshot?.collectiveRankingScope || 'school'
   );
@@ -36,6 +42,8 @@ export const StudentPortal: React.FC = () => {
   useEffect(() => {
     setClassScopeView(latestPublishedRanking?.rulesSnapshot?.collectiveRankingScope || 'school');
   }, [latestPublishedRanking?.id, latestPublishedRanking?.rulesSnapshot?.collectiveRankingScope]);
+
+  const visibleStudyTopics = studyTopics.filter((t) => t.isPublished !== false);
 
   // Find student record for currently logged in student
   const student =
@@ -155,7 +163,7 @@ export const StudentPortal: React.FC = () => {
           }`}
         >
           <BookOpen className="w-4 h-4" />
-          Chuyên đề ôn tập ({studyTopics.length})
+          Chuyên đề ôn tập ({visibleStudyTopics.length})
         </button>
       </div>
 
@@ -529,77 +537,168 @@ export const StudentPortal: React.FC = () => {
       {/* TAB 4: STUDY TOPICS */}
       {activeTab === 'topics' && (
         <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
-          {studyTopics.map((topic) => (
-            <div
-              key={topic.id}
-              className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs hover:border-indigo-200 transition-all flex flex-col justify-between"
-            >
-              <div>
-                <span className="px-2.5 py-1 rounded-md text-xs font-bold bg-indigo-50 text-indigo-700 border border-indigo-100 mb-3 inline-block">
-                  {topic.subject} - Khối {topic.grade}
-                </span>
-
-                <h3 className="text-base font-bold text-slate-900 mb-2 leading-snug">{topic.title}</h3>
-                <p className="text-xs text-slate-500 mb-4 line-clamp-3">{topic.description}</p>
-
-                <div className="flex flex-wrap gap-1.5 mb-4">
-                  {topic.tags.map((tag, tIdx) => (
-                    <span key={tIdx} className="px-2 py-0.5 rounded text-[11px] bg-slate-100 text-slate-600">
-                      #{tag}
+          {visibleStudyTopics.map((topic) => {
+            const mats = topic.materials || [];
+            return (
+              <div
+                key={topic.id}
+                className="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs hover:border-indigo-200 transition-all flex flex-col justify-between"
+              >
+                <div>
+                  <div className="flex items-center justify-between gap-2 mb-3">
+                    <span className="px-2.5 py-1 rounded-md text-xs font-bold bg-indigo-50 text-indigo-700 border border-indigo-100 inline-block">
+                      {topic.subject} - Khối {topic.grade}
                     </span>
-                  ))}
+                    <span className="text-[11px] font-semibold text-slate-500">
+                      {mats.length} học liệu
+                    </span>
+                  </div>
+
+                  <h3 className="text-base font-bold text-slate-900 mb-2 leading-snug">{topic.title}</h3>
+                  <p className="text-xs text-slate-500 mb-4 line-clamp-3">{topic.description}</p>
+
+                  <div className="flex flex-wrap gap-1.5 mb-4">
+                    {topic.tags.map((tag, tIdx) => (
+                      <span key={tIdx} className="px-2 py-0.5 rounded text-[11px] bg-slate-100 text-slate-600">
+                        #{tag}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="pt-3 border-t border-slate-100 flex items-center justify-between text-xs text-slate-500">
+                  <span>Tác giả: {topic.author}</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedTopic(topic);
+                      setActiveMaterial((topic.materials && topic.materials[0]) || null);
+                    }}
+                    className="font-semibold text-indigo-600 cursor-pointer hover:underline"
+                  >
+                    Xem học liệu ({mats.length}) →
+                  </button>
                 </div>
               </div>
-
-              <div className="pt-3 border-t border-slate-100 flex items-center justify-between text-xs text-slate-500">
-                <span>Tác giả: {topic.author}</span>
-                <button
-                  type="button"
-                  onClick={() => setSelectedTopic(topic)}
-                  className="font-semibold text-indigo-600 cursor-pointer hover:underline"
-                >
-                  Xem tài liệu →
-                </button>
-              </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
       )}
 
-      {/* Study Topic Detail Modal */}
+      {/* Study Topic Detail & Embedded Material Player Modal */}
       {selectedTopic && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-xs p-4">
-          <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-xl border border-slate-200 space-y-4">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4 overflow-y-auto">
+          <div className="bg-white rounded-2xl max-w-4xl w-full p-6 shadow-2xl border border-slate-200 space-y-4 my-6">
             <div className="flex items-start justify-between gap-3 pb-3 border-b border-slate-100">
               <div>
                 <span className="text-xs font-bold text-indigo-600">
-                  {selectedTopic.subject} • Khối {selectedTopic.grade}
+                  {selectedTopic.subject} • Khối {selectedTopic.grade} • {selectedTopic.author}
                 </span>
                 <h3 className="text-lg font-bold text-slate-900">{selectedTopic.title}</h3>
               </div>
               <button
                 type="button"
-                onClick={() => setSelectedTopic(null)}
+                onClick={() => {
+                  setSelectedTopic(null);
+                  setActiveMaterial(null);
+                }}
                 className="p-1.5 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100 cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
-            <p className="text-xs text-slate-600 leading-relaxed">{selectedTopic.description}</p>
-            <div className="grid grid-cols-2 gap-3 text-xs">
-              <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
-                <span className="text-slate-400 block">Tài liệu ôn tập:</span>
-                <strong className="text-slate-800">{selectedTopic.docCount} tài liệu PDF</strong>
+
+            {selectedTopic.description && (
+              <p className="text-xs text-slate-600 leading-relaxed">{selectedTopic.description}</p>
+            )}
+
+            {/* Learning Material Selector List */}
+            {(selectedTopic.materials || []).length > 0 ? (
+              <div className="space-y-4">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  {(selectedTopic.materials || []).map((mat) => {
+                    const isSelected = activeMaterial?.id === mat.id;
+                    const IconComp =
+                      mat.type === 'youtube'
+                        ? Youtube
+                        : mat.type === 'video'
+                        ? Video
+                        : mat.type === 'document'
+                        ? FileText
+                        : Globe;
+                    return (
+                      <button
+                        key={mat.id}
+                        type="button"
+                        onClick={() => setActiveMaterial(mat)}
+                        className={`text-left p-3 rounded-xl border transition-all cursor-pointer flex items-start gap-2.5 ${
+                          isSelected
+                            ? 'bg-indigo-50 border-indigo-400 ring-2 ring-indigo-500/15'
+                            : 'bg-slate-50 border-slate-200 hover:border-indigo-300'
+                        }`}
+                      >
+                        <IconComp
+                          className={`w-4 h-4 mt-0.5 shrink-0 ${
+                            mat.type === 'youtube'
+                              ? 'text-rose-500'
+                              : mat.type === 'video'
+                              ? 'text-purple-500'
+                              : mat.type === 'document'
+                              ? 'text-sky-500'
+                              : 'text-emerald-600'
+                          }`}
+                        />
+                        <div className="min-w-0 flex-1">
+                          <div className="text-xs font-bold text-slate-900 line-clamp-1">
+                            {mat.title}
+                          </div>
+                          <div className="text-[10px] text-slate-500 mt-0.5 flex items-center gap-1.5">
+                            <span>{mat.sourceName || mat.type}</span>
+                            {mat.durationOrSize && <span>• {mat.durationOrSize}</span>}
+                          </div>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {activeMaterial && (
+                  <div className="space-y-2">
+                    {activeMaterial.description && (
+                      <p className="text-xs text-slate-600 bg-slate-50 px-3 py-2 rounded-xl border border-slate-200">
+                        {activeMaterial.description}
+                      </p>
+                    )}
+                    <EmbeddedMaterialViewer material={activeMaterial} theme="light" />
+                  </div>
+                )}
               </div>
-              <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
-                <span className="text-slate-400 block">Bài giảng video:</span>
-                <strong className="text-slate-800">{selectedTopic.videoCount} video</strong>
+            ) : (
+              <div className="p-6 rounded-xl bg-slate-50 border border-slate-200 text-center text-xs text-slate-500">
+                Chuyên đề này hiện chưa có học liệu đính kèm.
               </div>
-            </div>
-            <div className="flex justify-end pt-2">
+            )}
+
+            <div className="flex items-center justify-between pt-2 border-t border-slate-100">
+              {activeMaterial ? (
+                <a
+                  href={activeMaterial.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 text-xs font-semibold text-indigo-600 hover:underline"
+                >
+                  <ExternalLink className="w-3.5 h-3.5" />
+                  <span>Mở nguồn trong tab mới</span>
+                </a>
+              ) : (
+                <span />
+              )}
               <button
                 type="button"
-                onClick={() => setSelectedTopic(null)}
+                onClick={() => {
+                  setSelectedTopic(null);
+                  setActiveMaterial(null);
+                }}
                 className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold cursor-pointer"
               >
                 Đóng
