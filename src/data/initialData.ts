@@ -471,6 +471,7 @@ export const initialUsers: User[] = [
   {
     id: 'usr-student-1',
     username: 'hs_tuananh',
+    password: '123456',
     fullName: 'Nguyễn Tuấn Anh',
     email: 'hs.tuananh@tdc3htp.edu.vn',
     phone: '0356 123 456',

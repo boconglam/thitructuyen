@@ -62,6 +62,7 @@ export const AccountManagement: React.FC = () => {
   // New user form state
   const [newUser, setNewUser] = useState({
     username: '',
+    password: '',
     fullName: '',
     email: '',
     phone: '',
@@ -71,6 +72,7 @@ export const AccountManagement: React.FC = () => {
   // Edit user form state
   const [editFormData, setEditFormData] = useState({
     username: '',
+    password: '',
     fullName: '',
     email: '',
     phone: '',
@@ -141,6 +143,7 @@ export const AccountManagement: React.FC = () => {
     setEditingUser(user);
     setEditFormData({
       username: user.username,
+      password: user.password || (user.role === 'student' || user.role === 'proctor' ? '123456' : ''),
       fullName: user.fullName,
       email: user.email,
       phone: user.phone || '',
@@ -158,8 +161,15 @@ export const AccountManagement: React.FC = () => {
       return;
     }
 
+    const usesPassword = editFormData.role === 'student' || editFormData.role === 'proctor';
+    if (usesPassword && editFormData.password.trim().length < 4) {
+      setFormError('Mật khẩu tài khoản học sinh / giám thị phải có ít nhất 4 ký tự.');
+      return;
+    }
+
     updateUser(editingUser.id, {
       username: editFormData.username.trim(),
+      ...(usesPassword ? { password: editFormData.password.trim() } : {}),
       fullName: editFormData.fullName.trim(),
       email: editFormData.email.trim(),
       phone: editFormData.phone.trim(),
@@ -173,26 +183,38 @@ export const AccountManagement: React.FC = () => {
   const handleCreate = (e: React.FormEvent) => {
     e.preventDefault();
     setFormError('');
-    if (!newUser.username.trim() || !newUser.fullName.trim() || !newUser.email.trim()) {
-      setFormError('Vui lòng điền đủ thông tin bắt buộc.');
-      return;
-    }
-
-    const cleanEmail = newUser.email.trim().toLowerCase();
-    if (!cleanEmail.includes('@')) {
-      setFormError('Vui lòng nhập địa chỉ Email hợp lệ.');
-      return;
-    }
-    if (users.some((u) => u.email.toLowerCase() === cleanEmail)) {
-      setFormError(`Email ${cleanEmail} đã tồn tại trong danh sách tài khoản.`);
+    if (!newUser.username.trim() || !newUser.fullName.trim()) {
+      setFormError('Vui lòng điền đủ Tên đăng nhập và Họ tên.');
       return;
     }
 
     const requiresEmailVerify = newUser.role === 'teacher' || newUser.role === 'admin';
+    const cleanEmail = (
+      newUser.email.trim() || (!requiresEmailVerify ? `${newUser.username.trim().toLowerCase()}@student.local` : '')
+    ).toLowerCase();
+
+    if (requiresEmailVerify && !cleanEmail.includes('@')) {
+      setFormError('Vui lòng nhập địa chỉ Email hợp lệ.');
+      return;
+    }
+    if (!requiresEmailVerify && newUser.password.trim().length < 4) {
+      setFormError('Mật khẩu tài khoản phải có ít nhất 4 ký tự.');
+      return;
+    }
+    if (requiresEmailVerify && users.some((u) => u.email.toLowerCase() === cleanEmail)) {
+      setFormError(`Email ${cleanEmail} đã tồn tại trong danh sách tài khoản.`);
+      return;
+    }
+    if (users.some((u) => u.username.toLowerCase() === newUser.username.trim().toLowerCase())) {
+      setFormError(`Tên đăng nhập @${newUser.username.trim()} đã tồn tại.`);
+      return;
+    }
+
     const defaultPerms: UserPermissions = buildDefaultPermissions(newUser.role);
 
     addUser({
       username: newUser.username.trim(),
+      ...(requiresEmailVerify ? {} : { password: newUser.password.trim() }),
       fullName: newUser.fullName.trim(),
       email: cleanEmail,
       phone: newUser.phone.trim(),
@@ -208,10 +230,10 @@ export const AccountManagement: React.FC = () => {
     setStatusNotice(
       requiresEmailVerify
         ? `Đã cấp trước tài khoản cho ${cleanEmail}. Giáo viên/Quản trị viên này cần xác thực Google Email khi đăng nhập lần đầu.`
-        : `Đã tạo tài khoản @${newUser.username.trim()} thành công.`
+        : `Đã tạo tài khoản @${newUser.username.trim()} kèm mật khẩu thành công.`
     );
     setIsCreateOpen(false);
-    setNewUser({ username: '', fullName: '', email: '', phone: '', role: 'teacher' });
+    setNewUser({ username: '', password: '', fullName: '', email: '', phone: '', role: 'teacher' });
   };
 
   const roleBadge = (role: UserRole) => {
@@ -775,6 +797,23 @@ export const AccountManagement: React.FC = () => {
                 </div>
               </div>
 
+              {(editFormData.role === 'student' || editFormData.role === 'proctor') && (
+                <div>
+                  <label className="block text-xs font-semibold uppercase tracking-wider text-slate-600 mb-1">
+                    Mật khẩu đăng nhập *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    minLength={4}
+                    value={editFormData.password}
+                    onChange={(e) => setEditFormData({ ...editFormData, password: e.target.value })}
+                    placeholder="Nhập mật khẩu mới (tối thiểu 4 ký tự)..."
+                    className="w-full px-3.5 py-2 text-sm border border-slate-200 rounded-lg font-mono focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500"
+                  />
+                </div>
+              )}
+
               <div className="flex items-center justify-end gap-3 pt-3 border-t border-slate-100">
                 <button
                   type="button"
@@ -841,11 +880,11 @@ export const AccountManagement: React.FC = () => {
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-semibold uppercase tracking-wider text-slate-600 mb-1">
-                    Email *
+                    Email {(newUser.role === 'teacher' || newUser.role === 'admin') ? '*' : ''}
                   </label>
                   <input
                     type="email"
-                    required
+                    required={newUser.role === 'teacher' || newUser.role === 'admin'}
                     placeholder="email@tdc3htp.edu.vn"
                     value={newUser.email}
                     onChange={(e) => setNewUser({ ...newUser, email: e.target.value })}
@@ -881,6 +920,23 @@ export const AccountManagement: React.FC = () => {
                   {isSuperAdminUser && <option value="admin">Quản trị viên (Admin)</option>}
                 </select>
               </div>
+
+              {(newUser.role === 'student' || newUser.role === 'proctor') && (
+                <div>
+                  <label className="block text-xs font-semibold uppercase tracking-wider text-slate-600 mb-1">
+                    Mật khẩu đăng nhập *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    minLength={4}
+                    placeholder="Nhập mật khẩu (tối thiểu 4 ký tự)..."
+                    value={newUser.password}
+                    onChange={(e) => setNewUser({ ...newUser, password: e.target.value })}
+                    className="w-full px-3.5 py-2 text-sm border border-slate-200 rounded-lg font-mono focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500"
+                  />
+                </div>
+              )}
 
               {(newUser.role === 'teacher' || newUser.role === 'admin') && (
                 <div className="p-3 rounded-xl bg-indigo-50 border border-indigo-200 text-xs text-indigo-800">

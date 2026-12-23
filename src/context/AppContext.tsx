@@ -183,6 +183,21 @@ interface AppContextType {
   bulkDeleteUsers: (userIds: string[]) => void;
   toggleUserStatus: (id: string) => void;
   updateUserPermissions: (id: string, permissions: UserPermissions) => void;
+  upsertStudentAccount: (
+    studentId: string,
+    payload: { username: string; password: string; status?: 'active' | 'locked'; email?: string }
+  ) => { success: boolean; message: string; user?: User };
+  bulkUpsertStudentAccounts: (payload: {
+    items: Array<{
+      studentId: string;
+      username: string;
+      password: string;
+      status?: 'active' | 'locked';
+    }>;
+    overwriteExisting: boolean;
+  }) => { createdCount: number; updatedCount: number; skippedCount: number };
+  deleteStudentAccount: (studentId: string) => boolean;
+  bulkDeleteStudentAccounts: (studentIds: string[]) => number;
 
   // Question Bank
   questions: Question[];
@@ -789,21 +804,24 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     }
   };
 
-  const login = (username: string, _password?: string) => {
+  const login = (username: string, password?: string) => {
     const clean = username.trim().toLowerCase();
     let user = users.find(
       (u) => u.username.toLowerCase() === clean || u.email.toLowerCase() === clean
     );
 
-    if (!user) {
-      // Allow student lookup by studentCode -> linked user
-      const matchedStu = students.find((s) => s.studentCode.toLowerCase() === clean);
-      if (matchedStu) {
-        user = users.find((u) => u.studentId === matchedStu.id);
-      }
+    const matchedStu = students.find((s) => s.studentCode.toLowerCase() === clean);
+    if (!user && matchedStu) {
+      user = users.find((u) => u.studentId === matchedStu.id);
     }
 
     if (!user) {
+      if (matchedStu) {
+        return {
+          success: false,
+          message: `Học sinh ${matchedStu.fullName} (${matchedStu.studentCode}) chưa được cấp tài khoản đăng nhập. Vui lòng liên hệ Giáo viên hoặc Quản trị viên.`,
+        };
+      }
       return { success: false, message: 'Tên đăng nhập hoặc mã học sinh không tồn tại trong hệ thống!' };
     }
 
@@ -823,6 +841,16 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
     if (user.status === 'locked') {
       return { success: false, message: 'Tài khoản này hiện đang bị khóa tạm thời. Vui lòng liên hệ quản trị viên.' };
+    }
+
+    const expectedPassword = user.password ?? '123456';
+    if (!password || password !== expectedPassword) {
+      return {
+        success: false,
+        message: !password
+          ? 'Vui lòng nhập mật khẩu đăng nhập.'
+          : 'Mật khẩu không chính xác! Vui lòng kiểm tra lại.',
+      };
     }
 
     const updatedUser: User = {
@@ -1858,12 +1886,44 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     if (updatedStudent && auth.currentUser && auth.currentUser.emailVerified) {
       void upsertDocInFirestore('students', id, updatedStudent as unknown as Record<string, unknown>);
     }
+    const syncedStudent = updatedStudent as Student | null;
+    if (syncedStudent) {
+      const linkedUsersToSync: User[] = [];
+      setUsers((prev) =>
+        prev.map((u) => {
+          if (u.role === 'student' && u.studentId === id) {
+            const nextUser: User = {
+              ...u,
+              fullName: syncedStudent.fullName,
+              phone: syncedStudent.phone || u.phone,
+              homeroomClassName: syncedStudent.className || u.homeroomClassName,
+            };
+            linkedUsersToSync.push(nextUser);
+            return nextUser;
+          }
+          return u;
+        })
+      );
+      if (linkedUsersToSync.length > 0 && auth.currentUser && auth.currentUser.emailVerified) {
+        linkedUsersToSync.forEach((u) => {
+          void upsertUserAndEmailAccountInFirestore(u).catch(() => {});
+        });
+      }
+    }
     logAction('UPDATE', 'STUDENT', `Cập nhật thông tin học sinh ID: ${id}`);
   };
 
   const deleteStudent = (id: string) => {
     const target = students.find((s) => s.id === id);
+    const linkedUsers = users.filter((u) => u.role === 'student' && u.studentId === id);
     setStudents((prev) => prev.filter((s) => s.id !== id));
+    if (linkedUsers.length > 0) {
+      const linkedIds = new Set(linkedUsers.map((u) => u.id));
+      setUsers((prev) => prev.filter((u) => !linkedIds.has(u.id)));
+      if (auth.currentUser && auth.currentUser.emailVerified) {
+        void bulkDeleteDocsFromFirestore('users', Array.from(linkedIds));
+      }
+    }
     if (auth.currentUser && auth.currentUser.emailVerified) {
       void deleteDocFromFirestore('students', id);
     }
@@ -1888,7 +1948,18 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   const bulkDeleteStudents = (studentIds: string[]) => {
     if (!studentIds.length) return;
     const count = studentIds.length;
-    setStudents((prev) => prev.filter((s) => !studentIds.includes(s.id)));
+    const studentIdSet = new Set(studentIds);
+    const linkedUserIds = users
+      .filter((u) => u.role === 'student' && u.studentId && studentIdSet.has(u.studentId))
+      .map((u) => u.id);
+    setStudents((prev) => prev.filter((s) => !studentIdSet.has(s.id)));
+    if (linkedUserIds.length > 0) {
+      const linkedIdSet = new Set(linkedUserIds);
+      setUsers((prev) => prev.filter((u) => !linkedIdSet.has(u.id)));
+      if (auth.currentUser && auth.currentUser.emailVerified) {
+        void bulkDeleteDocsFromFirestore('users', linkedUserIds);
+      }
+    }
     if (auth.currentUser && auth.currentUser.emailVerified) {
       void bulkDeleteDocsFromFirestore('students', studentIds);
     }
@@ -1999,7 +2070,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     setUsers((prev) => prev.map((u) => (u.id === id ? updatedUser : u)));
     if (auth.currentUser) {
       if (emailChanged && existing.email) {
-        void deleteUserAndEmailAccountInFirestore(existing.id, existing.email).catch(() => {});
+        void deleteUserAndEmailAccountInFirestore(existing.id, existing.email, existing.role).catch(() => {});
       }
       void upsertUserAndEmailAccountInFirestore(updatedUser).catch((err) =>
         console.warn('Firestore updateUser sync warning:', err)
@@ -2015,7 +2086,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     }
     setUsers((prev) => prev.filter((u) => u.id !== id));
     if (auth.currentUser) {
-      void deleteUserAndEmailAccountInFirestore(id, target.email).catch((err) =>
+      void deleteUserAndEmailAccountInFirestore(id, target.email, target.role).catch((err) =>
         console.warn('Firestore deleteUser sync warning:', err)
       );
     }
@@ -2036,7 +2107,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     setUsers((prev) => prev.filter((u) => !idsToDelete.includes(u.id)));
     if (auth.currentUser) {
       targetsToDelete.forEach((t) => {
-        void deleteUserAndEmailAccountInFirestore(t.id, t.email).catch((err) =>
+        void deleteUserAndEmailAccountInFirestore(t.id, t.email, t.role).catch((err) =>
           console.warn('Firestore bulkDelete sync warning:', err)
         );
       });
@@ -2088,6 +2159,245 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       );
     }
     logAction('UPDATE', 'USER', `Super Admin cập nhật chi tiết phân quyền cho tài khoản: ${existing.username}`);
+  };
+
+  const upsertStudentAccount = (
+    studentId: string,
+    payload: { username: string; password: string; status?: 'active' | 'locked'; email?: string }
+  ): { success: boolean; message: string; user?: User } => {
+    const student = students.find((s) => s.id === studentId);
+    if (!student) {
+      return { success: false, message: 'Không tìm thấy hồ sơ học sinh trong hệ thống.' };
+    }
+
+    const cleanUsername = payload.username.trim().toLowerCase();
+    const cleanPassword = payload.password.trim();
+    if (!cleanUsername) {
+      return { success: false, message: 'Vui lòng nhập tên đăng nhập cho học sinh.' };
+    }
+    if (cleanPassword.length < 4) {
+      return { success: false, message: 'Mật khẩu tài khoản phải có ít nhất 4 ký tự.' };
+    }
+
+    const existingUser = users.find(
+      (u) => u.role === 'student' && u.studentId === studentId
+    );
+    const duplicate = users.find(
+      (u) => u.username.toLowerCase() === cleanUsername && u.id !== existingUser?.id
+    );
+    if (duplicate) {
+      return {
+        success: false,
+        message: `Tên đăng nhập "${cleanUsername}" đã được sử dụng bởi tài khoản ${duplicate.fullName}.`,
+      };
+    }
+
+    const nowDate = new Date().toISOString().slice(0, 10);
+    const nowTime = new Date().toISOString().replace('T', ' ').substring(0, 16);
+    const cleanEmail = (
+      payload.email ||
+      existingUser?.email ||
+      student.email ||
+      `${cleanUsername}@student.local`
+    )
+      .trim()
+      .toLowerCase();
+
+    const savedUser: User = {
+      ...existingUser,
+      id: existingUser?.id || `usr-stu-${student.id}`,
+      username: cleanUsername,
+      password: cleanPassword,
+      fullName: student.fullName,
+      email: cleanEmail,
+      phone: student.phone || existingUser?.phone || '',
+      role: 'student',
+      isSuperAdmin: false,
+      status: payload.status || existingUser?.status || 'active',
+      approvalStatus: 'approved',
+      emailVerified: true,
+      registrationSource: existingUser?.registrationSource || 'admin_created',
+      homeroomClassName: student.className,
+      studentId: student.id,
+      createdAt: existingUser?.createdAt || nowDate,
+      approvedBy:
+        existingUser?.approvedBy ||
+        (currentUser ? `${currentUser.fullName} (${currentUser.email})` : SUPER_ADMIN_EMAIL),
+      approvedAt: existingUser?.approvedAt || nowTime,
+      permissions: buildDefaultPermissions('student'),
+    };
+
+    setUsers((prev) => {
+      if (existingUser) {
+        return prev.map((u) => (u.id === existingUser.id ? savedUser : u));
+      }
+      return [savedUser, ...prev];
+    });
+
+    if (auth.currentUser && auth.currentUser.emailVerified) {
+      void upsertUserAndEmailAccountInFirestore(savedUser).catch((err) =>
+        console.warn('Firestore upsertStudentAccount sync warning:', err)
+      );
+    }
+
+    logAction(
+      existingUser ? 'UPDATE' : 'CREATE',
+      'USER',
+      `${existingUser ? 'Cập nhật' : 'Cấp mới'} tài khoản & mật khẩu học sinh: ${student.fullName} (@${cleanUsername})`
+    );
+
+    return {
+      success: true,
+      message: existingUser
+        ? `Đã cập nhật tài khoản @${cleanUsername} cho học sinh ${student.fullName}.`
+        : `Đã cấp tài khoản @${cleanUsername} cho học sinh ${student.fullName}.`,
+      user: savedUser,
+    };
+  };
+
+  const bulkUpsertStudentAccounts = (payload: {
+    items: Array<{
+      studentId: string;
+      username: string;
+      password: string;
+      status?: 'active' | 'locked';
+    }>;
+    overwriteExisting: boolean;
+  }): { createdCount: number; updatedCount: number; skippedCount: number } => {
+    const { items, overwriteExisting } = payload;
+    if (!items || items.length === 0) {
+      return { createdCount: 0, updatedCount: 0, skippedCount: 0 };
+    }
+
+    const nowDate = new Date().toISOString().slice(0, 10);
+    const nowTime = new Date().toISOString().replace('T', ' ').substring(0, 16);
+    const usedUsernames = new Set(users.map((u) => u.username.toLowerCase()));
+    const nextUsers = [...users];
+    const changedUsers: User[] = [];
+    let createdCount = 0;
+    let updatedCount = 0;
+    let skippedCount = 0;
+
+    items.forEach((item) => {
+      const student = students.find((s) => s.id === item.studentId);
+      const cleanPass = item.password.trim();
+      if (!student || !item.username.trim() || cleanPass.length < 4) {
+        skippedCount++;
+        return;
+      }
+
+      const existingIdx = nextUsers.findIndex(
+        (u) => u.role === 'student' && u.studentId === item.studentId
+      );
+
+      if (existingIdx !== -1 && !overwriteExisting) {
+        skippedCount++;
+        return;
+      }
+
+      const existingUser = existingIdx !== -1 ? nextUsers[existingIdx] : undefined;
+      if (existingUser) {
+        usedUsernames.delete(existingUser.username.toLowerCase());
+      }
+
+      let candidateUsername = item.username.trim().toLowerCase();
+      if (usedUsernames.has(candidateUsername)) {
+        let suffix = 1;
+        while (usedUsernames.has(`${candidateUsername}_${suffix}`)) {
+          suffix++;
+        }
+        candidateUsername = `${candidateUsername}_${suffix}`;
+      }
+      usedUsernames.add(candidateUsername);
+
+      const savedUser: User = {
+        ...existingUser,
+        id: existingUser?.id || `usr-stu-${student.id}`,
+        username: candidateUsername,
+        password: cleanPass,
+        fullName: student.fullName,
+        email: (
+          existingUser?.email ||
+          student.email ||
+          `${candidateUsername}@student.local`
+        )
+          .trim()
+          .toLowerCase(),
+        phone: student.phone || existingUser?.phone || '',
+        role: 'student',
+        isSuperAdmin: false,
+        status: item.status || existingUser?.status || 'active',
+        approvalStatus: 'approved',
+        emailVerified: true,
+        registrationSource: existingUser?.registrationSource || 'admin_created',
+        homeroomClassName: student.className,
+        studentId: student.id,
+        createdAt: existingUser?.createdAt || nowDate,
+        approvedBy:
+          existingUser?.approvedBy ||
+          (currentUser ? `${currentUser.fullName} (${currentUser.email})` : SUPER_ADMIN_EMAIL),
+        approvedAt: existingUser?.approvedAt || nowTime,
+        permissions: buildDefaultPermissions('student'),
+      };
+
+      if (existingIdx !== -1) {
+        nextUsers[existingIdx] = savedUser;
+        updatedCount++;
+      } else {
+        nextUsers.unshift(savedUser);
+        createdCount++;
+      }
+      changedUsers.push(savedUser);
+    });
+
+    if (changedUsers.length > 0) {
+      setUsers(nextUsers);
+      if (auth.currentUser && auth.currentUser.emailVerified) {
+        void bulkUpsertDocsInFirestore(
+          'users',
+          changedUsers as unknown as Array<Record<string, unknown> & { id?: string }>
+        );
+      }
+      logAction(
+        'CREATE',
+        'USER',
+        `Cấp/cập nhật hàng loạt tài khoản học sinh: ${createdCount} tạo mới, ${updatedCount} cập nhật.`
+      );
+    }
+
+    return { createdCount, updatedCount, skippedCount };
+  };
+
+  const deleteStudentAccount = (studentId: string): boolean => {
+    const target = users.find((u) => u.role === 'student' && u.studentId === studentId);
+    if (!target) return false;
+    setUsers((prev) => prev.filter((u) => u.id !== target.id));
+    if (auth.currentUser && auth.currentUser.emailVerified) {
+      void deleteDocFromFirestore('users', target.id);
+    }
+    logAction('DELETE', 'USER', `Xóa tài khoản đăng nhập học sinh: ${target.fullName} (@${target.username})`);
+    return true;
+  };
+
+  const bulkDeleteStudentAccounts = (studentIds: string[]): number => {
+    if (!studentIds.length) return 0;
+    const idSet = new Set(studentIds);
+    const targets = users.filter(
+      (u) => u.role === 'student' && u.studentId && idSet.has(u.studentId)
+    );
+    if (targets.length === 0) return 0;
+    const targetIds = targets.map((t) => t.id);
+    const targetIdSet = new Set(targetIds);
+    setUsers((prev) => prev.filter((u) => !targetIdSet.has(u.id)));
+    if (auth.currentUser && auth.currentUser.emailVerified) {
+      void bulkDeleteDocsFromFirestore('users', targetIds);
+    }
+    logAction(
+      'DELETE',
+      'USER',
+      `Xóa hàng loạt ${targets.length} tài khoản đăng nhập học sinh.`
+    );
+    return targets.length;
   };
 
   // Question Bank
@@ -2950,6 +3260,10 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         bulkDeleteUsers,
         toggleUserStatus,
         updateUserPermissions,
+        upsertStudentAccount,
+        bulkUpsertStudentAccounts,
+        deleteStudentAccount,
+        bulkDeleteStudentAccounts,
         questions,
         addQuestion,
         updateQuestion,

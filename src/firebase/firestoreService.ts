@@ -329,23 +329,29 @@ export async function markPrecreatedEmailVerifiedInFirestore(
 
 export async function upsertUserAndEmailAccountInFirestore(user: User): Promise<void> {
   const emailLower = clampStr(user.email, 160).toLowerCase();
-  if (!emailLower) return;
-  const emailPath = `emailAccounts/${emailLower}`;
-  const userPath = `users/${user.id}`;
-  try {
-    await setDoc(
-      doc(db, 'emailAccounts', emailLower),
-      buildEmailAccountPayload({ ...user, email: emailLower }),
-      { merge: true }
-    );
-  } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, emailPath);
+  const usesEmailAuth =
+    user.role === 'super_admin' || user.role === 'admin' || user.role === 'teacher';
+
+  if (usesEmailAuth && emailLower) {
+    const emailPath = `emailAccounts/${emailLower}`;
+    try {
+      await setDoc(
+        doc(db, 'emailAccounts', emailLower),
+        buildEmailAccountPayload({ ...user, email: emailLower }),
+        { merge: true }
+      );
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, emailPath);
+    }
   }
 
+  const userDocId = sanitizeDocId(user.id);
+  if (!userDocId) return;
+  const userPath = `users/${userDocId}`;
   try {
     await setDoc(
-      doc(db, 'users', user.id),
-      { ...user, email: emailLower },
+      doc(db, 'users', userDocId),
+      stripUndefinedDeep({ ...user, email: emailLower || `${user.username}@student.local` }),
       { merge: true }
     );
   } catch (error) {
@@ -355,10 +361,12 @@ export async function upsertUserAndEmailAccountInFirestore(user: User): Promise<
 
 export async function deleteUserAndEmailAccountInFirestore(
   userId: string,
-  email: string
+  email: string,
+  role?: UserRole
 ): Promise<void> {
   const emailLower = clampStr(email, 160).toLowerCase();
-  if (emailLower && emailLower !== 'boconglam@gmail.com') {
+  const usesEmailAuth = !role || role === 'super_admin' || role === 'admin' || role === 'teacher';
+  if (usesEmailAuth && emailLower && emailLower !== 'boconglam@gmail.com') {
     const emailPath = `emailAccounts/${emailLower}`;
     try {
       await deleteDoc(doc(db, 'emailAccounts', emailLower));
@@ -366,10 +374,11 @@ export async function deleteUserAndEmailAccountInFirestore(
       handleFirestoreError(error, OperationType.DELETE, emailPath);
     }
   }
-  if (userId && userId !== 'usr-admin-1') {
-    const userPath = `users/${userId}`;
+  const userDocId = sanitizeDocId(userId);
+  if (userDocId && userDocId !== 'usr-admin-1') {
+    const userPath = `users/${userDocId}`;
     try {
-      await deleteDoc(doc(db, 'users', userId));
+      await deleteDoc(doc(db, 'users', userDocId));
     } catch (error) {
       handleFirestoreError(error, OperationType.DELETE, userPath);
     }
@@ -755,7 +764,7 @@ export async function uploadStateToFirebase(state: {
 
     if (state.users && state.users.length > 0) {
       for (const u of state.users) {
-        if (u.email) {
+        if (u.email && (u.role === 'super_admin' || u.role === 'admin' || u.role === 'teacher')) {
           const emailLower = clampStr(u.email, 160).toLowerCase();
           await setDoc(
             doc(db, 'emailAccounts', emailLower),
@@ -933,7 +942,7 @@ export async function loadStateFromFirebase(
       { name: 'questions', maxDocs: 1000 },
       { name: 'exams', maxDocs: 300 },
       { name: 'attempts', maxDocs: 1000 },
-      { name: 'users', maxDocs: 400, adminOnly: true },
+      { name: 'users', maxDocs: 1000, adminOnly: true },
       { name: 'auditLogs', maxDocs: 150, adminOnly: true },
     ];
 

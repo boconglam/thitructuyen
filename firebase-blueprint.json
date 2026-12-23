@@ -7,6 +7,7 @@
       "properties": {
         "id": { "type": "string", "maxLength": 128 },
         "username": { "type": "string", "maxLength": 128 },
+        "password": { "type": "string", "maxLength": 128 },
         "fullName": { "type": "string", "maxLength": 160 },
         "email": { "type": "string", "maxLength": 160 },
         "phone": { "type": "string", "maxLength": 32 },
@@ -22,6 +23,7 @@
         "subject": { "type": "string", "maxLength": 100 },
         "homeroomClassName": { "type": "string", "maxLength": 64 },
         "firebaseUid": { "type": "string", "maxLength": 128 },
+        "studentId": { "type": "string", "maxLength": 128 },
         "createdAt": { "type": "string", "maxLength": 64 },
         "lastLogin": { "type": "string", "maxLength": 64 }
       },
