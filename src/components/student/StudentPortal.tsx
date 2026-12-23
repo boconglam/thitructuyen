@@ -17,7 +17,6 @@ import {
   Youtube,
   Globe,
   Video,
-  ExternalLink,
 } from 'lucide-react';
 
 export const StudentPortal: React.FC = () => {
@@ -679,20 +678,7 @@ export const StudentPortal: React.FC = () => {
               </div>
             )}
 
-            <div className="flex items-center justify-between pt-2 border-t border-slate-100">
-              {activeMaterial ? (
-                <a
-                  href={activeMaterial.url}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1.5 text-xs font-semibold text-indigo-600 hover:underline"
-                >
-                  <ExternalLink className="w-3.5 h-3.5" />
-                  <span>Mở nguồn trong tab mới</span>
-                </a>
-              ) : (
-                <span />
-              )}
+            <div className="flex items-center justify-end pt-2 border-t border-slate-100">
               <button
                 type="button"
                 onClick={() => {

@@ -2,6 +2,10 @@ import React, { useState, useEffect } from 'react';
 import { useApp } from '../../context/AppContext';
 import { User, UserRole, UserPermissions } from '../../types';
 import {
+  buildDefaultPermissions,
+  mergePermissionsWithDefaults,
+} from '../../firebase/firestoreService';
+import {
   Shield,
   UserPlus,
   Key,
@@ -20,6 +24,7 @@ import {
   RefreshCw,
   UserCheck,
   UserX,
+  Crown,
 } from 'lucide-react';
 
 export const AccountManagement: React.FC = () => {
@@ -35,6 +40,7 @@ export const AccountManagement: React.FC = () => {
     rejectTeacherAccount,
     refreshEmailAccountsFromCloud,
     currentUser,
+    isSuperAdminUser,
   } = useApp();
 
   const [searchTerm, setSearchTerm] = useState('');
@@ -182,21 +188,8 @@ export const AccountManagement: React.FC = () => {
       return;
     }
 
-    const isAdminLevel = newUser.role === 'super_admin' || newUser.role === 'admin';
     const requiresEmailVerify = newUser.role === 'teacher' || newUser.role === 'admin';
-    const defaultPerms: UserPermissions = {
-      canManageUsers: isAdminLevel,
-      canManageAcademicYears: isAdminLevel,
-      canManageClasses: isAdminLevel,
-      canManageStudents: isAdminLevel,
-      canManageTeachers: isAdminLevel,
-      canManageQuestionBank: isAdminLevel || newUser.role === 'teacher',
-      canCreateExams: isAdminLevel || newUser.role === 'teacher',
-      canProctorExams: newUser.role !== 'student',
-      canViewReports: newUser.role !== 'student',
-      canExportData: isAdminLevel || newUser.role === 'teacher',
-      canBackupRestore: isAdminLevel,
-    };
+    const defaultPerms: UserPermissions = buildDefaultPermissions(newUser.role);
 
     addUser({
       username: newUser.username.trim(),
@@ -246,7 +239,9 @@ export const AccountManagement: React.FC = () => {
             Quản lý Tài khoản & Phân quyền Hệ thống
           </h2>
           <p className="text-sm text-slate-500 mt-1">
-            Thiết lập vai trò, chỉnh sửa hồ sơ người dùng, xóa hàng loạt và phân quyền bảo mật chi tiết
+            {isSuperAdminUser
+              ? 'Super Admin trực tiếp cấp và điều chỉnh mọi phân quyền trên tất cả 16 chức năng của hệ thống'
+              : 'Quản lý tài khoản người dùng (Chỉ Super Admin mới có quyền phân quyền chi tiết)'}
           </p>
         </div>
 
@@ -523,7 +518,23 @@ export const AccountManagement: React.FC = () => {
                         <span className="text-[11px] text-slate-400">{u.phone || ''}</span>
                       </div>
                     </td>
-                    <td className="py-3.5 px-4">{roleBadge(u.role)}</td>
+                    <td className="py-3.5 px-4">
+                      {(() => {
+                        const effectivePerms = mergePermissionsWithDefaults(u.role, u.permissions);
+                        const permKeys = Object.keys(effectivePerms) as Array<keyof UserPermissions>;
+                        const activePermCount = permKeys.filter((pk) => effectivePerms[pk]).length;
+                        return (
+                          <div className="flex flex-col items-start gap-1">
+                            {roleBadge(u.role)}
+                            <span className="text-[10px] font-semibold text-slate-500 px-1.5">
+                              {isPrimaryAdmin
+                                ? `Toàn quyền (${permKeys.length}/${permKeys.length})`
+                                : `${activePermCount}/${permKeys.length} quyền chức năng`}
+                            </span>
+                          </div>
+                        );
+                      })()}
+                    </td>
                     <td className="py-3.5 px-4">
                       {u.approvalStatus === 'pending_approval' ? (
                         <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-bold bg-amber-50 text-amber-800 border border-amber-300">
@@ -563,7 +574,7 @@ export const AccountManagement: React.FC = () => {
                           </button>
                         )}
                         {/* Edit Account button */}
-                        {(!isPrimaryAdmin || currentUser?.role === 'super_admin') && (
+                        {(!isPrimaryAdmin || isSuperAdminUser) && (isSuperAdminUser || u.role !== 'admin') && (
                           <button
                             title="Chỉnh sửa tài khoản"
                             onClick={() => handleOpenEdit(u)}
@@ -572,14 +583,30 @@ export const AccountManagement: React.FC = () => {
                             <Edit2 className="w-4 h-4" />
                           </button>
                         )}
-                        {/* Permissions button */}
-                        <button
-                          title="Phân quyền chi tiết"
-                          onClick={() => setSelectedUserForPerms(u)}
-                          className="p-1.5 rounded-lg text-slate-600 hover:text-indigo-600 hover:bg-indigo-50 transition-colors cursor-pointer"
-                        >
-                          <Key className="w-4 h-4" />
-                        </button>
+                        {/* Permissions button — Strictly Super Admin */}
+                        {isSuperAdminUser && (
+                          <button
+                            title={
+                              isPrimaryAdmin
+                                ? 'Xem toàn quyền Super Admin'
+                                : 'Super Admin: Phân quyền chi tiết mọi chức năng'
+                            }
+                            onClick={() =>
+                              setSelectedUserForPerms({
+                                ...u,
+                                permissions: mergePermissionsWithDefaults(u.role, u.permissions),
+                              })
+                            }
+                            className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                              isPrimaryAdmin
+                                ? 'text-amber-700 bg-amber-50 hover:bg-amber-100'
+                                : 'text-indigo-700 bg-indigo-50 hover:bg-indigo-100'
+                            }`}
+                          >
+                            <Key className="w-3.5 h-3.5" />
+                            <span>Phân quyền</span>
+                          </button>
+                        )}
                         {/* Lock/Unlock */}
                         {!isPrimaryAdmin && (
                           <button
@@ -851,7 +878,7 @@ export const AccountManagement: React.FC = () => {
                   <option value="teacher">Giáo viên</option>
                   <option value="proctor">Cán bộ coi thi (Giám thị)</option>
                   <option value="student">Học sinh</option>
-                  <option value="admin">Quản trị viên (Admin)</option>
+                  {isSuperAdminUser && <option value="admin">Quản trị viên (Admin)</option>}
                 </select>
               </div>
 
@@ -881,95 +908,202 @@ export const AccountManagement: React.FC = () => {
         </div>
       )}
 
-      {/* Modal: Permission Management */}
-      {selectedUserForPerms && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-xs p-4">
-          <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-xl border border-slate-100 max-h-[90vh] overflow-y-auto">
-            <div className="flex items-center justify-between pb-4 border-b border-slate-100 mb-4">
-              <div>
-                <h3 className="text-lg font-bold text-slate-800 flex items-center gap-2">
-                  <Key className="w-5 h-5 text-indigo-600" />
-                  Phân quyền chi tiết
-                </h3>
-                <p className="text-xs text-slate-500">
-                  Tài khoản: <span className="font-semibold text-slate-700">{selectedUserForPerms.fullName}</span> (@{selectedUserForPerms.username})
-                </p>
-              </div>
-              {roleBadge(selectedUserForPerms.role)}
-            </div>
+      {/* Modal: Permission Management (Super Admin full control over all 16 system functions) */}
+      {selectedUserForPerms && isSuperAdminUser && (() => {
+        const isTargetSuperAdmin =
+          selectedUserForPerms.role === 'super_admin' ||
+          selectedUserForPerms.username === 'admin' ||
+          Boolean(selectedUserForPerms.isSuperAdmin);
 
-            <div className="space-y-3">
-              {[
-                { key: 'canManageUsers', label: 'Quản lý Tài khoản & Phân quyền', desc: 'Tạo, sửa, khóa và xóa người dùng' },
-                { key: 'canManageAcademicYears', label: 'Quản lý Năm học', desc: 'Thêm, kích hoạt và cấu hình học kỳ' },
-                { key: 'canManageClasses', label: 'Quản lý Danh sách Lớp', desc: 'Tạo lớp và gán giáo viên chủ nhiệm' },
-                { key: 'canManageStudents', label: 'Quản lý Học sinh & Hồ sơ', desc: 'Thêm sửa xóa thông tin học sinh' },
-                { key: 'canManageTeachers', label: 'Quản lý Giáo viên', desc: 'Thêm sửa xóa hồ sơ giáo viên bộ môn' },
-                { key: 'canManageQuestionBank', label: 'Quản lý Ngân hàng câu hỏi', desc: 'Tạo, biên tập, nhập câu hỏi từ Excel' },
-                { key: 'canCreateExams', label: 'Tạo & Quản lý Đề thi / Cuộc thi', desc: 'Lập lịch thi, cấu hình chống gian lận' },
-                { key: 'canProctorExams', label: 'Giám thị & Cảnh báo gian lận', desc: 'Truy cập phòng giám thị, gửi cảnh báo' },
-                { key: 'canViewReports', label: 'Xem Báo cáo & Thống kê kết quả', desc: 'Phổ điểm, tỷ lệ đạt, xếp hạng thi đua' },
-                { key: 'canExportData', label: 'Xuất dữ liệu Excel', desc: 'Tải báo cáo kết quả thi và danh sách' },
-                { key: 'canBackupRestore', label: 'Sao lưu & Khôi phục dữ liệu', desc: 'Tải bản sao lưu JSON và khôi phục' },
-              ].map(({ key, label, desc }) => {
-                const k = key as keyof UserPermissions;
-                const isChecked = selectedUserForPerms.permissions[k];
-                return (
-                  <div
-                    key={key}
-                    onClick={() => {
-                      const updated = {
-                        ...selectedUserForPerms.permissions,
-                        [k]: !isChecked,
-                      };
-                      setSelectedUserForPerms({
-                        ...selectedUserForPerms,
-                        permissions: updated,
-                      });
-                    }}
-                    className={`p-3 rounded-xl border cursor-pointer transition-all flex items-start gap-3 ${
-                      isChecked
-                        ? 'bg-indigo-50/50 border-indigo-200'
-                        : 'bg-slate-50 border-slate-200 opacity-70 hover:opacity-100'
-                    }`}
-                  >
-                    <input
-                      type="checkbox"
-                      checked={isChecked}
-                      onChange={() => {}}
-                      className="mt-1 w-4 h-4 rounded text-indigo-600 focus:ring-indigo-500 cursor-pointer"
-                    />
-                    <div>
-                      <div className="font-semibold text-sm text-slate-800">{label}</div>
-                      <div className="text-xs text-slate-500">{desc}</div>
+        const permissionGroups: Array<{
+          groupTitle: string;
+          items: Array<{ key: keyof UserPermissions; label: string; desc: string }>;
+        }> = [
+          {
+            groupTitle: '1. Quản trị Tổ chức, Tài khoản & Danh mục',
+            items: [
+              { key: 'canManageUsers', label: 'Quản lý Tài khoản & Người dùng', desc: 'Tạo, duyệt, sửa, khóa và xóa tài khoản' },
+              { key: 'canManageAcademicYears', label: 'Quản lý Năm học & Học kỳ', desc: 'Thêm, kích hoạt và cấu hình học kỳ' },
+              { key: 'canManageClasses', label: 'Quản lý Danh sách Lớp (Khóa/Mở)', desc: 'Tạo lớp, gán GVCN, khóa/mở sĩ số lớp' },
+              { key: 'canManageStudents', label: 'Quản lý Học sinh & Mã duy nhất', desc: 'Thêm, sửa, xóa và nhập hàng loạt học sinh' },
+              { key: 'canManageTeachers', label: 'Quản lý Giáo viên', desc: 'Thêm, sửa, xóa hồ sơ giáo viên bộ môn' },
+              { key: 'canManageSubjects', label: 'Quản lý Môn học', desc: 'Thêm, sửa, xóa danh mục môn học hệ thống' },
+            ],
+          },
+          {
+            groupTitle: '2. Học liệu, Ngân hàng Câu hỏi, Đề thi & Giám thị',
+            items: [
+              { key: 'canManageStudyTopics', label: 'Quản lý Chuyên đề & Học liệu nhúng', desc: 'Tạo chuyên đề, thêm/sửa/xóa YouTube, website' },
+              { key: 'canManageQuestionBank', label: 'Quản lý Ngân hàng Câu hỏi', desc: 'Tạo, biên tập, nhập câu hỏi từ Excel' },
+              { key: 'canCreateExams', label: 'Quản lý Đề thi & Cuộc thi', desc: 'Lập lịch thi, cấu hình chống gian lận' },
+              { key: 'canProctorExams', label: 'Theo dõi Trực tiếp & Giám thị (Live)', desc: 'Truy cập phòng giám thị, cảnh báo và xử lý vi phạm' },
+            ],
+          },
+          {
+            groupTitle: '3. Báo cáo, Xếp hạng, Dữ liệu & Kết nối Hệ thống',
+            items: [
+              { key: 'canViewReports', label: 'Kết quả, Xếp hạng & Khóa kết quả', desc: 'Xem phổ điểm, xếp hạng thi đua, công bố kết quả' },
+              { key: 'canExportData', label: 'Xuất dữ liệu Excel', desc: 'Tải báo cáo kết quả thi, danh sách lớp/học sinh' },
+              { key: 'canImportData', label: 'Nhập dữ liệu Excel hàng loạt', desc: 'Sử dụng phân hệ nhập dữ liệu Excel chuẩn hóa' },
+              { key: 'canBackupRestore', label: 'Sao lưu & Khôi phục dữ liệu', desc: 'Đồng bộ Firestore, xuất/nhập bản sao lưu JSON' },
+              { key: 'canViewAuditLogs', label: 'Xem Lịch sử thao tác (Audit Logs)', desc: 'Theo dõi toàn bộ nhật ký hoạt động hệ thống' },
+              { key: 'canManageMoodle', label: 'Kết nối & Đồng bộ Moodle LMS', desc: 'Cấu hình API và đồng bộ khóa học từ Moodle' },
+            ],
+          },
+        ];
+
+        const allKeys = permissionGroups.flatMap((g) => g.items.map((i) => i.key));
+        const activeCount = allKeys.filter((k) => selectedUserForPerms.permissions[k]).length;
+
+        const setAllPerms = (value: boolean) => {
+          if (isTargetSuperAdmin) return;
+          const next = { ...selectedUserForPerms.permissions };
+          allKeys.forEach((k) => {
+            next[k] = value;
+          });
+          setSelectedUserForPerms({ ...selectedUserForPerms, permissions: next });
+        };
+
+        return (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-xs p-4">
+            <div className="bg-white rounded-2xl max-w-2xl w-full p-6 shadow-xl border border-slate-100 max-h-[90vh] overflow-y-auto">
+              <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-slate-100 mb-4">
+                <div>
+                  <h3 className="text-lg font-bold text-slate-800 flex items-center gap-2">
+                    <Key className="w-5 h-5 text-indigo-600" />
+                    Super Admin • Phân quyền mọi chức năng ({activeCount}/{allKeys.length})
+                  </h3>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    Tài khoản: <span className="font-semibold text-slate-700">{selectedUserForPerms.fullName}</span> (@{selectedUserForPerms.username} • {selectedUserForPerms.email})
+                  </p>
+                </div>
+                {roleBadge(selectedUserForPerms.role)}
+              </div>
+
+              {isTargetSuperAdmin ? (
+                <div className="mb-4 p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900 flex items-center gap-2.5">
+                  <Crown className="w-4 h-4 text-amber-600 shrink-0" />
+                  <span>
+                    Tài khoản <strong>Super Admin</strong> mặc định sở hữu toàn bộ 16/16 quyền hạn trên tất cả chức năng và không thể bị thu hồi quyền.
+                  </span>
+                </div>
+              ) : (
+                <div className="mb-4 flex flex-wrap items-center justify-between gap-2 bg-slate-50 p-3 rounded-xl border border-slate-200">
+                  <span className="text-xs font-semibold text-slate-600">
+                    Thao tác nhanh phân quyền:
+                  </span>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setAllPerms(true)}
+                      className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold cursor-pointer"
+                    >
+                      Cấp toàn bộ (16/16)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setSelectedUserForPerms({
+                          ...selectedUserForPerms,
+                          permissions: buildDefaultPermissions(selectedUserForPerms.role),
+                        })
+                      }
+                      className="px-3 py-1.5 rounded-lg bg-indigo-100 hover:bg-indigo-200 text-indigo-800 text-xs font-bold cursor-pointer"
+                    >
+                      Mặc định theo vai trò
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setAllPerms(false)}
+                      className="px-3 py-1.5 rounded-lg bg-slate-200 hover:bg-slate-300 text-slate-700 text-xs font-bold cursor-pointer"
+                    >
+                      Thu hồi tất cả
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              <div className="space-y-5">
+                {permissionGroups.map((group) => (
+                  <div key={group.groupTitle} className="space-y-2.5">
+                    <h4 className="text-xs font-extrabold uppercase tracking-wider text-indigo-700 bg-indigo-50/70 px-3 py-1.5 rounded-lg border border-indigo-100">
+                      {group.groupTitle}
+                    </h4>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      {group.items.map(({ key, label, desc }) => {
+                        const isChecked = isTargetSuperAdmin || selectedUserForPerms.permissions[key];
+                        return (
+                          <div
+                            key={key}
+                            onClick={() => {
+                              if (isTargetSuperAdmin) return;
+                              const updated = {
+                                ...selectedUserForPerms.permissions,
+                                [key]: !isChecked,
+                              };
+                              setSelectedUserForPerms({
+                                ...selectedUserForPerms,
+                                permissions: updated,
+                              });
+                            }}
+                            className={`p-3 rounded-xl border transition-all flex items-start gap-2.5 ${
+                              isTargetSuperAdmin ? 'cursor-default' : 'cursor-pointer'
+                            } ${
+                              isChecked
+                                ? 'bg-indigo-50/60 border-indigo-200'
+                                : 'bg-slate-50 border-slate-200 opacity-75 hover:opacity-100'
+                            }`}
+                          >
+                            <input
+                              type="checkbox"
+                              checked={isChecked}
+                              disabled={isTargetSuperAdmin}
+                              onChange={() => {}}
+                              className="mt-0.5 w-4 h-4 rounded text-indigo-600 focus:ring-indigo-500 cursor-pointer shrink-0"
+                            />
+                            <div className="min-w-0">
+                              <div className="font-semibold text-xs text-slate-800">{label}</div>
+                              <div className="text-[11px] text-slate-500 leading-snug mt-0.5">{desc}</div>
+                            </div>
+                          </div>
+                        );
+                      })}
                     </div>
                   </div>
-                );
-              })}
-            </div>
+                ))}
+              </div>
 
-            <div className="flex items-center justify-end gap-3 pt-4 border-t border-slate-100 mt-5">
-              <button
-                type="button"
-                onClick={() => setSelectedUserForPerms(null)}
-                className="px-4 py-2 text-sm font-medium text-slate-600 hover:bg-slate-100 rounded-lg cursor-pointer"
-              >
-                Hủy bỏ
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  updateUserPermissions(selectedUserForPerms.id, selectedUserForPerms.permissions);
-                  setSelectedUserForPerms(null);
-                }}
-                className="px-5 py-2 text-sm font-semibold text-white bg-indigo-600 hover:bg-indigo-700 rounded-lg shadow-xs cursor-pointer"
-              >
-                Lưu quyền hạn
-              </button>
+              <div className="flex items-center justify-end gap-3 pt-4 border-t border-slate-100 mt-5">
+                <button
+                  type="button"
+                  onClick={() => setSelectedUserForPerms(null)}
+                  className="px-4 py-2 text-sm font-medium text-slate-600 hover:bg-slate-100 rounded-lg cursor-pointer"
+                >
+                  Đóng
+                </button>
+                {!isTargetSuperAdmin && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      updateUserPermissions(
+                        selectedUserForPerms.id,
+                        selectedUserForPerms.permissions
+                      );
+                      setStatusNotice(
+                        `Đã cập nhật phân quyền (${activeCount}/${allKeys.length} chức năng) cho ${selectedUserForPerms.fullName}.`
+                      );
+                      setSelectedUserForPerms(null);
+                    }}
+                    className="px-5 py-2 text-sm font-semibold text-white bg-indigo-600 hover:bg-indigo-700 rounded-lg shadow-xs cursor-pointer"
+                  >
+                    Lưu phân quyền
+                  </button>
+                )}
+              </div>
             </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
     </div>
   );
 };

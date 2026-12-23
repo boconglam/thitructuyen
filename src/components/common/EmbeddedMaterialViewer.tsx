@@ -1,8 +1,7 @@
 import React, { useState } from 'react';
 import { LearningMaterial } from '../../types';
-import { isSafeHttpUrl, resolveEmbedMaterial } from '../../utils/embedHelper';
+import { resolveEmbedMaterial } from '../../utils/embedHelper';
 import {
-  ExternalLink,
   Maximize2,
   Minimize2,
   Youtube,
@@ -24,7 +23,6 @@ export const EmbeddedMaterialViewer: React.FC<EmbeddedMaterialViewerProps> = ({
   const [expanded, setExpanded] = useState(false);
 
   const resolved = resolveEmbedMaterial(material.embedUrl || material.url, material.type);
-  const safeOriginalUrl = isSafeHttpUrl(material.url) ? material.url : '';
   const safeEmbedUrl = resolved.valid ? resolved.embedUrl : '';
   const effectiveType = material.type || resolved.detectedType;
   const isVideoPlayer = effectiveType === 'youtube' || effectiveType === 'video';
@@ -80,42 +78,28 @@ export const EmbeddedMaterialViewer: React.FC<EmbeddedMaterialViewerProps> = ({
           )}
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
-          {!isVideoPlayer && (
-            <button
-              type="button"
-              onClick={() => setExpanded((prev) => !prev)}
-              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold cursor-pointer transition-colors ${
-                isDark
-                  ? 'bg-slate-800 hover:bg-slate-700 text-slate-200'
-                  : 'bg-slate-100 hover:bg-slate-200 text-slate-700'
-              }`}
-            >
-              {expanded ? (
-                <>
-                  <Minimize2 className="w-3.5 h-3.5" />
-                  <span>Thu gọn</span>
-                </>
-              ) : (
-                <>
-                  <Maximize2 className="w-3.5 h-3.5" />
-                  <span>Mở rộng khung</span>
-                </>
-              )}
-            </button>
-          )}
-
-          {safeOriginalUrl && (
-            <a
-              href={safeOriginalUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-semibold transition-colors"
-            >
-              <ExternalLink className="w-3.5 h-3.5" />
-              <span>Mở trang gốc</span>
-            </a>
-          )}
+        <div className="flex items-center shrink-0">
+          <button
+            type="button"
+            onClick={() => setExpanded((prev) => !prev)}
+            className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-[11px] font-semibold cursor-pointer transition-colors ${
+              isDark
+                ? 'bg-slate-800 hover:bg-slate-700 text-slate-200'
+                : 'bg-slate-100 hover:bg-slate-200 text-slate-700'
+            }`}
+          >
+            {expanded ? (
+              <>
+                <Minimize2 className="w-3.5 h-3.5" />
+                <span>Thu gọn khung</span>
+              </>
+            ) : (
+              <>
+                <Maximize2 className="w-3.5 h-3.5" />
+                <span>Mở rộng khung</span>
+              </>
+            )}
+          </button>
         </div>
       </div>
 
@@ -123,7 +107,11 @@ export const EmbeddedMaterialViewer: React.FC<EmbeddedMaterialViewerProps> = ({
       {safeEmbedUrl ? (
         <div className="w-full bg-black/95">
           {isVideoPlayer ? (
-            <div className="relative w-full aspect-video">
+            <div
+              className={`relative w-full transition-all ${
+                expanded ? 'h-[620px]' : 'aspect-video'
+              }`}
+            >
               <iframe
                 src={safeEmbedUrl}
                 title={material.title}
@@ -152,7 +140,7 @@ export const EmbeddedMaterialViewer: React.FC<EmbeddedMaterialViewerProps> = ({
         </div>
       )}
 
-      {/* Helper note for external sites that disallow iframe */}
+      {/* Helper note */}
       <div
         className={`px-4 py-2 text-[11px] flex items-center justify-between gap-2 ${
           isDark ? 'bg-slate-900/60 text-slate-400' : 'bg-slate-100/80 text-slate-500'
@@ -162,8 +150,8 @@ export const EmbeddedMaterialViewer: React.FC<EmbeddedMaterialViewerProps> = ({
           <Info className="w-3.5 h-3.5 shrink-0 text-indigo-400" />
           <span>
             {isVideoPlayer
-              ? 'Trình phát video nhúng trực tiếp. Nếu video bị chặn phát nhúng bởi chủ kênh, hãy nhấn "Mở trang gốc".'
-              : 'Một số website ngoài giới hạn hiển thị trong khung nhúng (X-Frame-Options). Nếu khung trắng, hãy nhấn "Mở trang gốc".'}
+              ? 'Trình phát video nhúng trực tiếp trong khung xem. Nhấn "Mở rộng khung" để xem kích thước lớn hơn.'
+              : 'Học liệu được nhúng trực tiếp trong khung xem. Nhấn "Mở rộng khung" để xem kích thước lớn hơn.'}
           </span>
         </div>
         {material.durationOrSize && (

@@ -16,10 +16,8 @@ import {
 export const Header: React.FC = () => {
   const {
     currentRole,
-    setCurrentRole,
     currentUser,
-    isSuperAdminSession,
-    authenticatedSuperAdmin,
+    isSuperAdminUser,
     logout,
     currentAcademicYear,
     exportBackup,
@@ -97,72 +95,12 @@ export const Header: React.FC = () => {
             </div>
           </div>
 
-          {/* Quick Role Switcher (ONLY visible to authenticated Super Admin boconglam@gmail.com) */}
-          {isSuperAdminSession && (
-            <div className="flex flex-col items-center gap-1 w-full lg:w-auto">
-              <div className="flex items-center gap-1 p-1 bg-slate-100/90 rounded-xl border border-amber-300/70 w-full lg:w-auto overflow-x-auto shadow-2xs">
-                <button
-                  onClick={() => setCurrentRole('super_admin')}
-                  className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-bold transition-all whitespace-nowrap cursor-pointer ${
-                    currentRole === 'super_admin'
-                      ? 'bg-amber-500 text-white shadow-xs'
-                      : 'text-amber-800 hover:bg-amber-100/60'
-                  }`}
-                >
-                  <Crown className="w-3.5 h-3.5" />
-                  <span>Super Admin</span>
-                </button>
-
-                <button
-                  onClick={() => setCurrentRole('admin')}
-                  className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-bold transition-all whitespace-nowrap cursor-pointer ${
-                    currentRole === 'admin'
-                      ? 'bg-white text-indigo-700 shadow-xs ring-1 ring-slate-200'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  <span>🛡️</span>
-                  <span>Quản trị viên</span>
-                </button>
-
-                <button
-                  onClick={() => setCurrentRole('teacher')}
-                  className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-bold transition-all whitespace-nowrap cursor-pointer ${
-                    currentRole === 'teacher'
-                      ? 'bg-white text-indigo-700 shadow-xs ring-1 ring-slate-200'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  <span>🎓</span>
-                  <span>Giáo viên</span>
-                </button>
-
-                <button
-                  onClick={() => setCurrentRole('student')}
-                  className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-bold transition-all whitespace-nowrap cursor-pointer ${
-                    currentRole === 'student'
-                      ? 'bg-white text-indigo-700 shadow-xs ring-1 ring-slate-200'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  <span>🎒</span>
-                  <span>Học sinh</span>
-                </button>
-
-                <button
-                  onClick={() => setCurrentRole('proctor')}
-                  className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-bold transition-all whitespace-nowrap cursor-pointer ${
-                    currentRole === 'proctor'
-                      ? 'bg-slate-900 text-rose-300 shadow-xs'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  <span className="w-2 h-2 rounded-full bg-rose-500 animate-ping"></span>
-                  <span>Giám thị</span>
-                </button>
-              </div>
-              <span className="text-[10px] font-semibold text-amber-700">
-                Kiểm thử phân quyền • {authenticatedSuperAdmin?.email}
+          {/* Super Admin Full Privilege Status Badge */}
+          {isSuperAdminUser && (
+            <div className="hidden md:flex items-center gap-2 px-3.5 py-1.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 shadow-2xs">
+              <Crown className="w-4 h-4 text-amber-600 shrink-0" />
+              <span className="text-xs font-bold">
+                Super Admin • Toàn quyền quản trị & phân quyền mọi chức năng
               </span>
             </div>
           )}

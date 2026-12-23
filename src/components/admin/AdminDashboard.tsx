@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Shield,
   Calendar,
@@ -15,7 +15,10 @@ import {
   Radio,
   BookOpen,
   Library,
+  Lock,
 } from 'lucide-react';
+import { useApp } from '../../context/AppContext';
+import { UserPermissions } from '../../types';
 import { AccountManagement } from './AccountManagement';
 import { AcademicYearManagement } from './AcademicYearManagement';
 import { ClassManagement } from './ClassManagement';
@@ -32,7 +35,7 @@ import { LiveProctorMonitor } from '../teacher/LiveProctorMonitor';
 import { StudyTopicManagement } from '../teacher/StudyTopicManagement';
 import { ReportsAndAnalytics } from '../reports/ReportsAndAnalytics';
 
-type AdminTab =
+export type AdminTab =
   | 'accounts'
   | 'academicYears'
   | 'classes'
@@ -49,26 +52,69 @@ type AdminTab =
   | 'auditLogs'
   | 'moodle';
 
-export const AdminDashboard: React.FC = () => {
-  const [activeTab, setActiveTab] = useState<AdminTab>('accounts');
+interface AdminDashboardProps {
+  requestedTab?: AdminTab;
+  onTabHandled?: () => void;
+}
 
-  const tabs = [
-    { id: 'accounts', label: 'Tài khoản & Phân quyền', icon: Shield },
-    { id: 'academicYears', label: 'Năm học & Học kỳ', icon: Calendar },
-    { id: 'classes', label: 'Danh sách Lớp (Khóa/Mở)', icon: School },
-    { id: 'students', label: 'Quản lý Học sinh & Mã duy nhất', icon: GraduationCap },
-    { id: 'teachers', label: 'Quản lý Giáo viên', icon: Briefcase },
-    { id: 'subjects', label: 'Quản lý Môn học', icon: BookOpen },
-    { id: 'studyTopics', label: 'Chuyên đề & Học liệu', icon: Library },
-    { id: 'exams', label: 'Quản lý Đề thi & Mã đề', icon: FileText },
-    { id: 'questions', label: 'Ngân hàng Câu hỏi', icon: HelpCircle },
-    { id: 'liveMonitoring', label: 'Theo dõi Trực tiếp (Live)', icon: Radio },
-    { id: 'reports', label: 'Kết quả, Xếp hạng & Khóa kết quả', icon: BarChart3 },
-    { id: 'excelImport', label: 'Nhập dữ liệu Excel', icon: FileSpreadsheet },
-    { id: 'backup', label: 'Sao lưu & Khôi phục', icon: Database },
-    { id: 'auditLogs', label: 'Lịch sử thao tác', icon: History },
-    { id: 'moodle', label: 'Kết nối Moodle', icon: Cable },
+export const AdminDashboard: React.FC<AdminDashboardProps> = ({
+  requestedTab,
+  onTabHandled,
+}) => {
+  const { isSuperAdminUser, hasPermission } = useApp();
+
+  const allTabs: Array<{
+    id: AdminTab;
+    label: string;
+    icon: React.FC<{ className?: string }>;
+    perm: keyof UserPermissions;
+  }> = [
+    { id: 'accounts', label: 'Tài khoản & Phân quyền', icon: Shield, perm: 'canManageUsers' },
+    { id: 'academicYears', label: 'Năm học & Học kỳ', icon: Calendar, perm: 'canManageAcademicYears' },
+    { id: 'classes', label: 'Danh sách Lớp (Khóa/Mở)', icon: School, perm: 'canManageClasses' },
+    { id: 'students', label: 'Quản lý Học sinh & Mã duy nhất', icon: GraduationCap, perm: 'canManageStudents' },
+    { id: 'teachers', label: 'Quản lý Giáo viên', icon: Briefcase, perm: 'canManageTeachers' },
+    { id: 'subjects', label: 'Quản lý Môn học', icon: BookOpen, perm: 'canManageSubjects' },
+    { id: 'studyTopics', label: 'Chuyên đề & Học liệu', icon: Library, perm: 'canManageStudyTopics' },
+    { id: 'exams', label: 'Quản lý Đề thi & Mã đề', icon: FileText, perm: 'canCreateExams' },
+    { id: 'questions', label: 'Ngân hàng Câu hỏi', icon: HelpCircle, perm: 'canManageQuestionBank' },
+    { id: 'liveMonitoring', label: 'Theo dõi Trực tiếp (Live)', icon: Radio, perm: 'canProctorExams' },
+    { id: 'reports', label: 'Kết quả, Xếp hạng & Khóa kết quả', icon: BarChart3, perm: 'canViewReports' },
+    { id: 'excelImport', label: 'Nhập dữ liệu Excel', icon: FileSpreadsheet, perm: 'canImportData' },
+    { id: 'backup', label: 'Sao lưu & Khôi phục', icon: Database, perm: 'canBackupRestore' },
+    { id: 'auditLogs', label: 'Lịch sử thao tác', icon: History, perm: 'canViewAuditLogs' },
+    { id: 'moodle', label: 'Kết nối Moodle', icon: Cable, perm: 'canManageMoodle' },
   ];
+
+  const tabs = allTabs.filter((t) => isSuperAdminUser || hasPermission(t.perm));
+  const [activeTab, setActiveTab] = useState<AdminTab>(tabs[0]?.id || 'accounts');
+
+  useEffect(() => {
+    if (requestedTab && tabs.some((t) => t.id === requestedTab)) {
+      setActiveTab(requestedTab);
+      onTabHandled?.();
+    } else if (requestedTab) {
+      onTabHandled?.();
+    }
+  }, [requestedTab]);
+
+  useEffect(() => {
+    if (tabs.length > 0 && !tabs.some((t) => t.id === activeTab)) {
+      setActiveTab(tabs[0].id);
+    }
+  }, [tabs.map((t) => t.id).join(',')]);
+
+  if (tabs.length === 0) {
+    return (
+      <div className="bg-white rounded-2xl border border-slate-200 p-10 text-center space-y-2 shadow-xs">
+        <Lock className="w-8 h-8 text-amber-500 mx-auto" />
+        <h3 className="text-base font-bold text-slate-800">Chưa được cấp quyền chức năng</h3>
+        <p className="text-xs text-slate-500">
+          Tài khoản của bạn hiện chưa được Super Admin cấp quyền truy cập phân hệ nào. Vui lòng liên hệ Super Admin.
+        </p>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-6">
@@ -81,7 +127,7 @@ export const AdminDashboard: React.FC = () => {
             return (
               <button
                 key={tab.id}
-                onClick={() => setActiveTab(tab.id as AdminTab)}
+                onClick={() => setActiveTab(tab.id)}
                 className={`flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs font-bold transition-all cursor-pointer ${
                   isActive
                     ? 'bg-indigo-600 text-white shadow-xs'

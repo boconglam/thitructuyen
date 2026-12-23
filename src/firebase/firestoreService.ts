@@ -12,33 +12,118 @@ import {
 } from 'firebase/firestore';
 import {
   User,
+  UserRole,
   UserPermissions,
   SubjectItem,
   RankingRuleConfig,
   PublishedRankingSnapshot,
   StudyTopic,
   LearningMaterial,
+  MoodleSyncConfig,
 } from '../types';
-import { db, handleFirestoreError, OperationType } from './firebase';
+import firebaseConfig from '../../firebase-applet-config.json';
+import { auth, db, handleFirestoreError, OperationType } from './firebase';
 
 function clampStr(value: string | undefined, maxLen: number): string {
   return (value || '').trim().slice(0, maxLen);
 }
 
+export function sanitizeDocId(rawId: string): string {
+  return String(rawId || '')
+    .trim()
+    .replace(/[^a-zA-Z0-9_-]/g, '-')
+    .slice(0, 128);
+}
+
+export function stripUndefinedDeep<T>(value: T): T {
+  if (Array.isArray(value)) {
+    return value
+      .filter((item) => item !== undefined)
+      .map((item) => stripUndefinedDeep(item)) as unknown as T;
+  }
+  if (value && typeof value === 'object') {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      if (v !== undefined) {
+        out[k] = stripUndefinedDeep(v);
+      }
+    }
+    return out as T;
+  }
+  return value;
+}
+
+function stripSyncField<T extends Record<string, any>>(data: T): T {
+  const { _syncedAt, ...rest } = data || {};
+  return rest as T;
+}
+
 export function buildDefaultPermissions(role: User['role']): UserPermissions {
-  const isAdminLevel = role === 'super_admin' || role === 'admin';
+  const isSuper = role === 'super_admin';
+  const isAdminLevel = isSuper || role === 'admin';
   return {
     canManageUsers: isAdminLevel,
     canManageAcademicYears: isAdminLevel,
     canManageClasses: isAdminLevel,
     canManageStudents: isAdminLevel,
     canManageTeachers: isAdminLevel,
+    canManageSubjects: isAdminLevel,
+    canManageStudyTopics: isAdminLevel || role === 'teacher',
     canManageQuestionBank: isAdminLevel || role === 'teacher',
     canCreateExams: isAdminLevel || role === 'teacher',
     canProctorExams: role !== 'student',
     canViewReports: role !== 'student',
     canExportData: isAdminLevel || role === 'teacher',
+    canImportData: isAdminLevel,
     canBackupRestore: isAdminLevel,
+    canViewAuditLogs: isAdminLevel,
+    canManageMoodle: isAdminLevel,
+  };
+}
+
+export function mergePermissionsWithDefaults(
+  role: User['role'],
+  existing?: Partial<UserPermissions> | null
+): UserPermissions {
+  if (role === 'super_admin') {
+    return {
+      canManageUsers: true,
+      canManageAcademicYears: true,
+      canManageClasses: true,
+      canManageStudents: true,
+      canManageTeachers: true,
+      canManageSubjects: true,
+      canManageStudyTopics: true,
+      canManageQuestionBank: true,
+      canCreateExams: true,
+      canProctorExams: true,
+      canViewReports: true,
+      canExportData: true,
+      canImportData: true,
+      canBackupRestore: true,
+      canViewAuditLogs: true,
+      canManageMoodle: true,
+    };
+  }
+  const defaults = buildDefaultPermissions(role);
+  if (!existing) return defaults;
+  return {
+    canManageUsers: existing.canManageUsers ?? defaults.canManageUsers,
+    canManageAcademicYears: existing.canManageAcademicYears ?? defaults.canManageAcademicYears,
+    canManageClasses: existing.canManageClasses ?? defaults.canManageClasses,
+    canManageStudents: existing.canManageStudents ?? defaults.canManageStudents,
+    canManageTeachers: existing.canManageTeachers ?? defaults.canManageTeachers,
+    canManageSubjects: existing.canManageSubjects ?? defaults.canManageSubjects,
+    canManageStudyTopics: existing.canManageStudyTopics ?? defaults.canManageStudyTopics,
+    canManageQuestionBank: existing.canManageQuestionBank ?? defaults.canManageQuestionBank,
+    canCreateExams: existing.canCreateExams ?? defaults.canCreateExams,
+    canProctorExams: existing.canProctorExams ?? defaults.canProctorExams,
+    canViewReports: existing.canViewReports ?? defaults.canViewReports,
+    canExportData: existing.canExportData ?? defaults.canExportData,
+    canImportData: existing.canImportData ?? defaults.canImportData,
+    canBackupRestore: existing.canBackupRestore ?? defaults.canBackupRestore,
+    canViewAuditLogs: existing.canViewAuditLogs ?? defaults.canViewAuditLogs,
+    canManageMoodle: existing.canManageMoodle ?? defaults.canManageMoodle,
   };
 }
 
@@ -352,11 +437,15 @@ export async function fetchSubjectsFromFirestore(): Promise<SubjectItem[]> {
 export async function saveRankingRulesToFirestore(rules: RankingRuleConfig): Promise<void> {
   const docPath = 'system/rankingRules';
   try {
-    await setDoc(doc(db, 'system', 'rankingRules'), {
-      ...rules,
-      enableClassRanking: rules.enableClassRanking !== false,
-      _syncedAt: new Date().toISOString(),
-    });
+    await setDoc(
+      doc(db, 'system', 'rankingRules'),
+      stripUndefinedDeep({
+        ...rules,
+        enableClassRanking: rules.enableClassRanking !== false,
+        collectiveRankingScope: rules.collectiveRankingScope || 'school',
+        _syncedAt: new Date().toISOString(),
+      })
+    );
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, docPath);
   }
@@ -367,12 +456,96 @@ export async function savePublishedRankingsToFirestore(
 ): Promise<void> {
   const docPath = 'system/publishedRankings';
   try {
-    await setDoc(doc(db, 'system', 'publishedRankings'), {
-      snapshots,
-      _syncedAt: new Date().toISOString(),
-    });
+    await setDoc(
+      doc(db, 'system', 'publishedRankings'),
+      stripUndefinedDeep({
+        snapshots,
+        _syncedAt: new Date().toISOString(),
+      })
+    );
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, docPath);
+  }
+}
+
+export async function saveMoodleConfigToFirestore(config: MoodleSyncConfig): Promise<void> {
+  const docPath = 'system/moodleConfig';
+  try {
+    await setDoc(
+      doc(db, 'system', 'moodleConfig'),
+      stripUndefinedDeep({
+        ...config,
+        _syncedAt: new Date().toISOString(),
+      })
+    );
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, docPath);
+  }
+}
+
+export async function upsertDocInFirestore(
+  colName: string,
+  rawDocId: string,
+  data: Record<string, unknown>
+): Promise<void> {
+  const docId = sanitizeDocId(rawDocId);
+  if (!docId) return;
+  try {
+    await setDoc(
+      doc(db, colName, docId),
+      stripUndefinedDeep({
+        ...data,
+        _syncedAt: new Date().toISOString(),
+      }),
+      { merge: true }
+    );
+  } catch (err) {
+    console.warn(`Firestore upsert (${colName}/${docId}) warning:`, err);
+  }
+}
+
+export async function deleteDocFromFirestore(
+  colName: string,
+  rawDocId: string
+): Promise<void> {
+  const docId = sanitizeDocId(rawDocId);
+  if (!docId) return;
+  try {
+    await deleteDoc(doc(db, colName, docId));
+  } catch (err) {
+    console.warn(`Firestore delete (${colName}/${docId}) warning:`, err);
+  }
+}
+
+export async function bulkUpsertDocsInFirestore(
+  colName: string,
+  items: Array<Record<string, unknown> & { id?: string; code?: string }>
+): Promise<void> {
+  if (!items || items.length === 0) return;
+  const syncTimestamp = new Date().toISOString();
+  for (const item of items) {
+    const rawId = String(item.id || item.code || '');
+    const docId = sanitizeDocId(rawId);
+    if (!docId) continue;
+    try {
+      await setDoc(
+        doc(db, colName, docId),
+        stripUndefinedDeep({ ...item, _syncedAt: syncTimestamp }),
+        { merge: true }
+      );
+    } catch (err) {
+      console.warn(`Firestore bulkUpsert (${colName}/${docId}) warning:`, err);
+    }
+  }
+}
+
+export async function bulkDeleteDocsFromFirestore(
+  colName: string,
+  ids: string[]
+): Promise<void> {
+  if (!ids || ids.length === 0) return;
+  for (const rawId of ids) {
+    await deleteDocFromFirestore(colName, rawId);
   }
 }
 
@@ -515,29 +688,69 @@ export async function uploadStateToFirebase(state: {
   auditLogs?: any[];
   rankingRules?: any;
   publishedRankings?: any[];
+  moodleConfig?: MoodleSyncConfig;
 }) {
   const syncTimestamp = new Date().toISOString();
   try {
     // 1. Sync system metadata snapshot
-    await setDoc(doc(db, 'system', 'metadata'), {
-      updatedAt: syncTimestamp,
-      version: '2.0.0',
-      syncedBy: 'boconglam@gmail.com',
-      database: 'wise-compiler-761jg',
-    });
+    await setDoc(
+      doc(db, 'system', 'metadata'),
+      {
+        initialized: true,
+        updatedAt: syncTimestamp,
+        version: '2.5.0',
+        syncedBy: auth.currentUser?.email || 'boconglam@gmail.com',
+        database: firebaseConfig.firestoreDatabaseId || 'default',
+        syncedCollections: {
+          academicYears: true,
+          classes: true,
+          teachers: true,
+          subjects: true,
+          students: true,
+          questions: true,
+          exams: true,
+          attempts: true,
+          studyTopics: true,
+          users: true,
+          auditLogs: true,
+          rankingRules: true,
+          publishedRankings: true,
+          moodleConfig: true,
+        },
+      },
+      { merge: true }
+    );
 
     if (state.rankingRules) {
-      await setDoc(doc(db, 'system', 'rankingRules'), {
-        ...state.rankingRules,
-        _syncedAt: syncTimestamp,
-      });
+      await setDoc(
+        doc(db, 'system', 'rankingRules'),
+        stripUndefinedDeep({
+          ...state.rankingRules,
+          enableClassRanking: state.rankingRules.enableClassRanking !== false,
+          collectiveRankingScope: state.rankingRules.collectiveRankingScope || 'school',
+          _syncedAt: syncTimestamp,
+        })
+      );
     }
 
     if (state.publishedRankings) {
-      await setDoc(doc(db, 'system', 'publishedRankings'), {
-        snapshots: state.publishedRankings,
-        _syncedAt: syncTimestamp,
-      });
+      await setDoc(
+        doc(db, 'system', 'publishedRankings'),
+        stripUndefinedDeep({
+          snapshots: state.publishedRankings,
+          _syncedAt: syncTimestamp,
+        })
+      );
+    }
+
+    if (state.moodleConfig) {
+      await setDoc(
+        doc(db, 'system', 'moodleConfig'),
+        stripUndefinedDeep({
+          ...state.moodleConfig,
+          _syncedAt: syncTimestamp,
+        })
+      );
     }
 
     if (state.users && state.users.length > 0) {
@@ -546,35 +759,43 @@ export async function uploadStateToFirebase(state: {
           const emailLower = clampStr(u.email, 160).toLowerCase();
           await setDoc(
             doc(db, 'emailAccounts', emailLower),
-            buildEmailAccountPayload(u, syncTimestamp),
+            stripUndefinedDeep(buildEmailAccountPayload(u, syncTimestamp)),
             { merge: true }
           );
         }
-        const docId = clampStr(u.id, 128);
+        const docId = sanitizeDocId(u.id);
         if (docId) {
-          await setDoc(doc(db, 'users', docId), { ...u, _syncedAt: syncTimestamp }, { merge: true });
+          await setDoc(
+            doc(db, 'users', docId),
+            stripUndefinedDeep({ ...u, _syncedAt: syncTimestamp }),
+            { merge: true }
+          );
         }
       }
     }
 
     if (state.subjects && state.subjects.length > 0) {
       for (const s of state.subjects) {
-        const docId = clampStr(s.id, 128);
+        const docId = sanitizeDocId(s.id);
         if (docId) {
-          await setDoc(doc(db, 'subjects', docId), buildSubjectPayload(s, syncTimestamp), {
-            merge: true,
-          });
+          await setDoc(
+            doc(db, 'subjects', docId),
+            stripUndefinedDeep(buildSubjectPayload(s, syncTimestamp)),
+            { merge: true }
+          );
         }
       }
     }
 
     if (state.studyTopics && state.studyTopics.length > 0) {
       for (const t of state.studyTopics) {
-        const docId = clampStr(t.id, 128);
+        const docId = sanitizeDocId(t.id);
         if (docId) {
-          await setDoc(doc(db, 'studyTopics', docId), buildStudyTopicPayload(t, syncTimestamp), {
-            merge: true,
-          });
+          await setDoc(
+            doc(db, 'studyTopics', docId),
+            stripUndefinedDeep(buildStudyTopicPayload(t, syncTimestamp)),
+            { merge: true }
+          );
         }
       }
     }
@@ -588,14 +809,21 @@ export async function uploadStateToFirebase(state: {
       { name: 'questions', items: state.questions },
       { name: 'exams', items: state.exams },
       { name: 'attempts', items: state.attempts },
-      { name: 'auditLogs', items: state.auditLogs?.slice(0, 50) },
+      { name: 'auditLogs', items: state.auditLogs?.slice(0, 100) },
     ];
 
     for (const col of collectionsToSync) {
       if (col.items && col.items.length > 0) {
         for (const item of col.items) {
-          const docId = String(item.id || item.code || Math.random().toString(36).substring(2));
-          await setDoc(doc(db, col.name, docId), { ...item, _syncedAt: syncTimestamp }, { merge: true });
+          const docId = sanitizeDocId(
+            String(item.id || item.code || Math.random().toString(36).substring(2))
+          );
+          if (!docId) continue;
+          await setDoc(
+            doc(db, col.name, docId),
+            stripUndefinedDeep({ ...item, _syncedAt: syncTimestamp }),
+            { merge: true }
+          );
         }
       }
     }
@@ -607,17 +835,140 @@ export async function uploadStateToFirebase(state: {
   }
 }
 
-export async function loadStateFromFirebase() {
-  try {
-    const results: Record<string, any[]> = {};
-    const collectionsToLoad = ['subjects', 'studyTopics', 'academicYears', 'classes', 'students', 'teachers', 'questions', 'exams', 'attempts', 'auditLogs'];
+export interface LoadedFirebaseState {
+  metadata?: {
+    initialized?: boolean;
+    updatedAt?: string;
+    syncedCollections?: Record<string, boolean>;
+  } | null;
+  collections: Record<string, any[]>;
+  emailAccounts?: User[];
+  rankingRules?: RankingRuleConfig | null;
+  publishedRankings?: PublishedRankingSnapshot[] | null;
+  moodleConfig?: MoodleSyncConfig | null;
+}
 
-    for (const colName of collectionsToLoad) {
-      const snap = await getDocs(query(collection(db, colName), limit(250)));
-      results[colName] = snap.docs.map((d) => d.data());
+export async function loadPublicDataFromFirestore(): Promise<{
+  publishedRankings: PublishedRankingSnapshot[] | null;
+  studyTopics: StudyTopic[];
+}> {
+  let publishedRankings: PublishedRankingSnapshot[] | null = null;
+  try {
+    const pubSnap = await getDoc(doc(db, 'system', 'publishedRankings'));
+    if (pubSnap.exists()) {
+      const data = pubSnap.data();
+      if (Array.isArray(data.snapshots)) {
+        publishedRankings = data.snapshots as PublishedRankingSnapshot[];
+      }
+    }
+  } catch {
+    // Public fallback gracefully ignored
+  }
+
+  const studyTopics = await fetchStudyTopicsFromFirestore(false);
+  return { publishedRankings, studyTopics };
+}
+
+export async function loadStateFromFirebase(
+  role: UserRole = 'teacher'
+): Promise<LoadedFirebaseState | null> {
+  if (!auth.currentUser) return null;
+  const isAdminLevel = role === 'super_admin' || role === 'admin';
+
+  try {
+    const collections: Record<string, any[]> = {};
+    let metadata: LoadedFirebaseState['metadata'] = null;
+    let rankingRules: RankingRuleConfig | null = null;
+    let publishedRankings: PublishedRankingSnapshot[] | null = null;
+    let moodleConfig: MoodleSyncConfig | null = null;
+    let emailAccounts: User[] | undefined = undefined;
+
+    if (isAdminLevel) {
+      try {
+        const metaSnap = await getDoc(doc(db, 'system', 'metadata'));
+        if (metaSnap.exists()) {
+          metadata = metaSnap.data() as LoadedFirebaseState['metadata'];
+        }
+      } catch {
+        // Ignore
+      }
+      try {
+        const moodleSnap = await getDoc(doc(db, 'system', 'moodleConfig'));
+        if (moodleSnap.exists()) {
+          moodleConfig = stripSyncField(moodleSnap.data() as any);
+        }
+      } catch {
+        // Ignore
+      }
     }
 
-    return results;
+    try {
+      const rulesSnap = await getDoc(doc(db, 'system', 'rankingRules'));
+      if (rulesSnap.exists()) {
+        rankingRules = stripSyncField(rulesSnap.data() as any);
+      }
+    } catch {
+      // Ignore
+    }
+
+    try {
+      const pubSnap = await getDoc(doc(db, 'system', 'publishedRankings'));
+      if (pubSnap.exists()) {
+        const data = pubSnap.data();
+        if (Array.isArray(data.snapshots)) {
+          publishedRankings = data.snapshots as PublishedRankingSnapshot[];
+        }
+      }
+    } catch {
+      // Ignore
+    }
+
+    const collectionLimits: Array<{ name: string; maxDocs: number; adminOnly?: boolean }> = [
+      { name: 'subjects', maxDocs: 300 },
+      { name: 'studyTopics', maxDocs: 200 },
+      { name: 'academicYears', maxDocs: 100 },
+      { name: 'classes', maxDocs: 300 },
+      { name: 'teachers', maxDocs: 300 },
+      { name: 'students', maxDocs: 1000 },
+      { name: 'questions', maxDocs: 1000 },
+      { name: 'exams', maxDocs: 300 },
+      { name: 'attempts', maxDocs: 1000 },
+      { name: 'users', maxDocs: 400, adminOnly: true },
+      { name: 'auditLogs', maxDocs: 150, adminOnly: true },
+    ];
+
+    for (const colCfg of collectionLimits) {
+      if (colCfg.adminOnly && !isAdminLevel) continue;
+      try {
+        if (colCfg.name === 'subjects') {
+          collections[colCfg.name] = await fetchSubjectsFromFirestore();
+        } else if (colCfg.name === 'studyTopics') {
+          collections[colCfg.name] = await fetchStudyTopicsFromFirestore(true);
+        } else {
+          const snap = await getDocs(query(collection(db, colCfg.name), limit(colCfg.maxDocs)));
+          collections[colCfg.name] = snap.docs.map((d) => stripSyncField(d.data()));
+        }
+      } catch (err) {
+        console.warn(`Could not load collection ${colCfg.name}:`, err);
+      }
+    }
+
+    if (isAdminLevel) {
+      try {
+        emailAccounts = await fetchAllEmailAccountsFromFirestore();
+      } catch {
+        // Ignore
+      }
+    }
+
+    return {
+      metadata,
+      collections,
+      emailAccounts,
+      rankingRules,
+      publishedRankings,
+      moodleConfig,
+    };
   } catch (error) {
     console.warn('Could not load from Firebase, falling back to local storage:', error);
     return null;

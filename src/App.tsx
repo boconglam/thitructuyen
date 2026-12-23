@@ -3,29 +3,26 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React from 'react';
+import React, { useState } from 'react';
 import { AppProvider, useApp } from './context/AppContext';
 import { Header } from './components/layout/Header';
-import { AdminDashboard } from './components/admin/AdminDashboard';
+import { AdminDashboard, AdminTab } from './components/admin/AdminDashboard';
 import { TeacherDashboard } from './components/teacher/TeacherDashboard';
 import { StudentPortal } from './components/student/StudentPortal';
 import { LiveProctorMonitor } from './components/teacher/LiveProctorMonitor';
 import { SecureExamRoom } from './components/exam/SecureExamRoom';
-import { ReportsAndAnalytics } from './components/reports/ReportsAndAnalytics';
 import { LoginPage } from './components/auth/LoginPage';
 import {
   BookOpen,
   FileCheck,
   UserCheck,
   Trophy,
-  ShieldAlert,
-  Server,
-  Layers,
   Sparkles,
 } from 'lucide-react';
 
 const MainAppContent: React.FC = () => {
-  const { currentRole, activeExam, setCurrentRole, currentUser, isLoggedIn, isSuperAdminSession } = useApp();
+  const { currentRole, activeExam, currentUser, isLoggedIn } = useApp();
+  const [requestedAdminTab, setRequestedAdminTab] = useState<AdminTab | undefined>(undefined);
 
   // Mặc định webapp ở trạng thái tất cả đều đã logout -> Hiện màn hình đăng nhập
   if (!isLoggedIn || !currentUser) {
@@ -37,40 +34,13 @@ const MainAppContent: React.FC = () => {
     return <SecureExamRoom />;
   }
 
+  const isAdminLevel = currentRole === 'super_admin' || currentRole === 'admin';
+
   return (
     <div className="min-h-screen bg-slate-50 flex flex-col text-slate-800">
       <Header />
 
       <main className="flex-1 max-w-7xl mx-auto w-full px-4 sm:px-6 py-6 space-y-6">
-        {/* Super Admin Role Preview Banner (Only visible to authenticated Super Admin when testing another role) */}
-        {isSuperAdminSession && currentRole !== 'super_admin' && (
-          <div className="bg-amber-50 border border-amber-200 rounded-2xl px-4 py-3 flex flex-col sm:flex-row items-center justify-between gap-3 shadow-xs">
-            <div className="flex items-center gap-2.5 text-xs font-semibold text-amber-900">
-              <ShieldAlert className="w-4 h-4 text-amber-600 shrink-0" />
-              <span>
-                Đang kiểm thử giao diện theo vai trò:{' '}
-                <strong className="uppercase">
-                  {currentRole === 'admin'
-                    ? 'Quản trị viên'
-                    : currentRole === 'teacher'
-                    ? 'Giáo viên'
-                    : currentRole === 'student'
-                    ? 'Học sinh'
-                    : 'Giám thị Live'}
-                </strong>{' '}
-                (Quyền kiểm thử Super Admin)
-              </span>
-            </div>
-            <button
-              type="button"
-              onClick={() => setCurrentRole('super_admin')}
-              className="px-3.5 py-1.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold transition-colors cursor-pointer whitespace-nowrap"
-            >
-              Quay lại Super Admin
-            </button>
-          </div>
-        )}
-
         {/* Architecture Navigation Banner */}
         <div className="bg-slate-900 rounded-3xl p-6 sm:p-8 text-white shadow-xl relative overflow-hidden border border-slate-800">
           <div className="absolute right-0 top-0 bottom-0 w-1/2 bg-radial from-indigo-500/10 to-transparent pointer-events-none"></div>
@@ -93,10 +63,10 @@ const MainAppContent: React.FC = () => {
             {/* Module 1: Quản lý chuyên đề */}
             <div
               onClick={() => {
-                if (isSuperAdminSession) setCurrentRole('student');
+                if (isAdminLevel) setRequestedAdminTab('studyTopics');
               }}
               className={`bg-slate-800/80 p-4 rounded-2xl border border-slate-700/80 transition-all group ${
-                isSuperAdminSession ? 'hover:bg-slate-800 hover:border-indigo-500/50 cursor-pointer' : ''
+                isAdminLevel ? 'hover:bg-slate-800 hover:border-indigo-500/50 cursor-pointer' : ''
               }`}
             >
               <div className="flex items-center gap-3 mb-2">
@@ -113,10 +83,10 @@ const MainAppContent: React.FC = () => {
             {/* Module 2: Quản lý cuộc thi */}
             <div
               onClick={() => {
-                if (isSuperAdminSession) setCurrentRole('teacher');
+                if (isAdminLevel) setRequestedAdminTab('exams');
               }}
               className={`bg-slate-800/80 p-4 rounded-2xl border border-slate-700/80 transition-all group ${
-                isSuperAdminSession ? 'hover:bg-slate-800 hover:border-indigo-500/50 cursor-pointer' : ''
+                isAdminLevel ? 'hover:bg-slate-800 hover:border-indigo-500/50 cursor-pointer' : ''
               }`}
             >
               <div className="flex items-center gap-3 mb-2">
@@ -133,10 +103,10 @@ const MainAppContent: React.FC = () => {
             {/* Module 3: Quản lý cá nhân */}
             <div
               onClick={() => {
-                if (isSuperAdminSession) setCurrentRole('student');
+                if (isAdminLevel) setRequestedAdminTab('students');
               }}
               className={`bg-slate-800/80 p-4 rounded-2xl border border-slate-700/80 transition-all group ${
-                isSuperAdminSession ? 'hover:bg-slate-800 hover:border-indigo-500/50 cursor-pointer' : ''
+                isAdminLevel ? 'hover:bg-slate-800 hover:border-indigo-500/50 cursor-pointer' : ''
               }`}
             >
               <div className="flex items-center gap-3 mb-2">
@@ -153,10 +123,10 @@ const MainAppContent: React.FC = () => {
             {/* Module 4: Quản lý xếp hạng */}
             <div
               onClick={() => {
-                if (isSuperAdminSession) setCurrentRole('teacher');
+                if (isAdminLevel) setRequestedAdminTab('reports');
               }}
               className={`bg-slate-800/80 p-4 rounded-2xl border border-slate-700/80 transition-all group ${
-                isSuperAdminSession ? 'hover:bg-slate-800 hover:border-indigo-500/50 cursor-pointer' : ''
+                isAdminLevel ? 'hover:bg-slate-800 hover:border-indigo-500/50 cursor-pointer' : ''
               }`}
             >
               <div className="flex items-center gap-3 mb-2">
@@ -173,7 +143,12 @@ const MainAppContent: React.FC = () => {
         </div>
 
         {/* Current Active Role View */}
-        {(currentRole === 'super_admin' || currentRole === 'admin') && <AdminDashboard />}
+        {isAdminLevel && (
+          <AdminDashboard
+            requestedTab={requestedAdminTab}
+            onTabHandled={() => setRequestedAdminTab(undefined)}
+          />
+        )}
         {currentRole === 'teacher' && <TeacherDashboard />}
         {currentRole === 'student' && <StudentPortal />}
         {currentRole === 'proctor' && <LiveProctorMonitor />}

@@ -42,8 +42,12 @@ import {
 } from '../data/initialData';
 import { calculateContestRankings } from '../utils/rankingEngine';
 import { resolveEmbedMaterial } from '../utils/embedHelper';
+import { onAuthStateChanged } from 'firebase/auth';
 import {
   uploadStateToFirebase,
+  loadStateFromFirebase,
+  loadPublicDataFromFirestore,
+  LoadedFirebaseState,
   syncSuperAdminDoc,
   fetchEmailAccountFromFirestore,
   fetchAllEmailAccountsFromFirestore,
@@ -55,10 +59,15 @@ import {
   deleteSubjectInFirestore,
   upsertStudyTopicInFirestore,
   deleteStudyTopicInFirestore,
-  fetchStudyTopicsFromFirestore,
   saveRankingRulesToFirestore,
   savePublishedRankingsToFirestore,
+  saveMoodleConfigToFirestore,
+  upsertDocInFirestore,
+  deleteDocFromFirestore,
+  bulkUpsertDocsInFirestore,
+  bulkDeleteDocsFromFirestore,
   buildDefaultPermissions,
+  mergePermissionsWithDefaults,
 } from '../firebase/firestoreService';
 import {
   auth,
@@ -99,12 +108,10 @@ export interface TeacherRegistrationPayload {
 interface AppContextType {
   // Current session & role
   currentUser: User | null;
-  authenticatedSuperAdmin: User | null;
-  isSuperAdminSession: boolean;
+  isSuperAdminUser: boolean;
+  hasPermission: (perm: keyof UserPermissions) => boolean;
   currentRole: UserRole;
   isLoggedIn: boolean;
-  setCurrentRole: (role: UserRole) => void;
-  switchUser: (userId: string) => void;
   login: (
     username: string,
     password?: string
@@ -119,7 +126,6 @@ interface AppContextType {
   approveTeacherAccount: (userId: string) => Promise<void>;
   rejectTeacherAccount: (userId: string) => Promise<void>;
   refreshEmailAccountsFromCloud: () => Promise<void>;
-  loginAsRole: (role: UserRole) => void;
   logout: () => void;
 
   // Academic Years
@@ -261,7 +267,9 @@ interface AppContextType {
   // Firebase Synchronization
   firebaseStatus: 'connected' | 'syncing' | 'synced' | 'error' | 'disconnected';
   lastFirebaseSync: string | null;
+  isCloudHydrated: boolean;
   syncToFirebase: () => Promise<boolean>;
+  loadFromFirebase: (roleOverride?: UserRole) => Promise<boolean>;
 }
 
 const AppContext = createContext<AppContextType | undefined>(undefined);
@@ -276,7 +284,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     try {
       const parsed: User[] = JSON.parse(saved);
       return parsed.map((u) =>
-        u.id === 'usr-admin-1' || u.username === 'admin'
+        u.id === 'usr-admin-1' || u.username === 'admin' || u.email?.toLowerCase() === SUPER_ADMIN_EMAIL
           ? {
               ...u,
               fullName: u.fullName === 'admin' ? 'Super Admin' : u.fullName,
@@ -286,6 +294,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
               emailVerified: true,
               approvalStatus: 'approved',
               registrationSource: u.registrationSource || 'system_seed',
+              permissions: mergePermissionsWithDefaults('super_admin'),
             }
           : {
               ...u,
@@ -296,6 +305,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
                   : u.role === 'teacher' || u.role === 'admin'
                   ? false
                   : true,
+              permissions: mergePermissionsWithDefaults(u.role, u.permissions),
             }
       );
     } catch {
@@ -306,9 +316,14 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   // Default state: everyone is logged out
   const [currentRole, setCurrentRole] = useState<UserRole>('student');
   const [currentUser, setCurrentUser] = useState<User | null>(null);
-  const [authenticatedSuperAdmin, setAuthenticatedSuperAdmin] = useState<User | null>(null);
   const [isLoggedIn, setIsLoggedIn] = useState<boolean>(false);
-  const isSuperAdminSession = Boolean(isLoggedIn && checkIsSuperAdmin(authenticatedSuperAdmin));
+  const isSuperAdminUser = Boolean(isLoggedIn && checkIsSuperAdmin(currentUser));
+  const hasPermission = (perm: keyof UserPermissions): boolean => {
+    if (!isLoggedIn || !currentUser) return false;
+    if (checkIsSuperAdmin(currentUser)) return true;
+    const effective = mergePermissionsWithDefaults(currentUser.role, currentUser.permissions);
+    return Boolean(effective[perm]);
+  };
 
   const [academicYears, setAcademicYears] = useState<AcademicYear[]>(() => {
     const saved = localStorage.getItem(`${STORAGE_KEY}_academicYears`);
@@ -405,25 +420,216 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
   // Firebase Firestore synchronization state
   const [firebaseStatus, setFirebaseStatus] = useState<'connected' | 'syncing' | 'synced' | 'error' | 'disconnected'>('connected');
-  const [lastFirebaseSync, setLastFirebaseSync] = useState<string | null>(null);
+  const [lastFirebaseSync, setLastFirebaseSync] = useState<string | null>(() =>
+    localStorage.getItem(`${STORAGE_KEY}_lastFirebaseSync`)
+  );
+  const [isCloudHydrated, setIsCloudHydrated] = useState<boolean>(false);
 
-  // Initial connection check & published study topics hydration on mount
+  const persistLastSync = (val: string) => {
+    setLastFirebaseSync(val);
+    localStorage.setItem(`${STORAGE_KEY}_lastFirebaseSync`, val);
+  };
+
+  const applyLoadedFirebaseState = (loaded: LoadedFirebaseState) => {
+    const syncedMap = loaded.metadata?.syncedCollections || {};
+    const shouldApply = (colName: string, arr?: any[]) =>
+      Array.isArray(arr) && (arr.length > 0 || Boolean(syncedMap[colName]));
+
+    const { collections } = loaded;
+
+    // 1. Users & EmailAccounts (Always protect Super Admin boconglam@gmail.com)
+    if (shouldApply('users', collections.users) || (loaded.emailAccounts && loaded.emailAccounts.length > 0)) {
+      setUsers((prev) => {
+        const baseList: User[] = shouldApply('users', collections.users)
+          ? (collections.users as User[]).map((u) => {
+              const role = (u.role || 'teacher') as UserRole;
+              const isSuper = role === 'super_admin' || u.email?.toLowerCase() === SUPER_ADMIN_EMAIL;
+              const effectiveRole: UserRole = isSuper ? 'super_admin' : role;
+              return {
+                ...u,
+                role: effectiveRole,
+                isSuperAdmin: isSuper,
+                permissions: mergePermissionsWithDefaults(effectiveRole, u.permissions),
+              };
+            })
+          : [...prev];
+
+        if (loaded.emailAccounts && loaded.emailAccounts.length > 0) {
+          loaded.emailAccounts.forEach((remote) => {
+            const remoteEmail = remote.email.toLowerCase();
+            const idx = baseList.findIndex(
+              (u) => u.email.toLowerCase() === remoteEmail || u.id === remote.id
+            );
+            if (idx === -1) {
+              baseList.unshift({
+                ...remote,
+                permissions: mergePermissionsWithDefaults(remote.role, remote.permissions),
+              });
+            } else {
+              const mergedRole = remote.role || baseList[idx].role;
+              baseList[idx] = {
+                ...baseList[idx],
+                ...remote,
+                permissions: mergePermissionsWithDefaults(
+                  mergedRole,
+                  baseList[idx].permissions || remote.permissions
+                ),
+              };
+            }
+          });
+        }
+
+        const hasSuper = baseList.some(
+          (u) => u.email?.toLowerCase() === SUPER_ADMIN_EMAIL || u.role === 'super_admin'
+        );
+        if (!hasSuper) {
+          const fallbackSuper = initialUsers.find((u) => u.email.toLowerCase() === SUPER_ADMIN_EMAIL);
+          if (fallbackSuper) baseList.unshift(fallbackSuper);
+        }
+
+        return baseList;
+      });
+    }
+
+    // 2. Core domain collections (Firestore authoritative whenever synced or non-empty)
+    if (shouldApply('academicYears', collections.academicYears)) {
+      setAcademicYears(collections.academicYears as AcademicYear[]);
+    }
+    if (shouldApply('classes', collections.classes)) {
+      setClasses(
+        (collections.classes as SchoolClass[]).map((c) => ({
+          ...c,
+          campus: c.campus || 'Điểm chính',
+        }))
+      );
+    }
+    if (shouldApply('teachers', collections.teachers)) {
+      setTeachers(collections.teachers as Teacher[]);
+    }
+    if (shouldApply('subjects', collections.subjects)) {
+      setSubjects(collections.subjects as SubjectItem[]);
+    }
+    if (shouldApply('students', collections.students)) {
+      setStudents(collections.students as Student[]);
+    }
+    if (shouldApply('questions', collections.questions)) {
+      setQuestions(collections.questions as Question[]);
+    }
+    if (shouldApply('exams', collections.exams)) {
+      setExams(collections.exams as Exam[]);
+    }
+    if (shouldApply('attempts', collections.attempts)) {
+      setAttempts(collections.attempts as ExamAttempt[]);
+    }
+    if (shouldApply('studyTopics', collections.studyTopics)) {
+      setStudyTopics(
+        (collections.studyTopics as StudyTopic[]).map((t) => ({
+          ...t,
+          isPublished: t.isPublished !== false,
+          materials: Array.isArray(t.materials) ? t.materials : [],
+        }))
+      );
+    }
+    if (shouldApply('auditLogs', collections.auditLogs)) {
+      const sortedLogs = [...(collections.auditLogs as AuditLog[])].sort((a, b) =>
+        String(b.timestamp || '').localeCompare(String(a.timestamp || ''))
+      );
+      setAuditLogs(sortedLogs);
+    }
+
+    // 3. System configuration documents
+    if (loaded.rankingRules) {
+      setRankingRules({
+        ...initialRankingRules,
+        ...loaded.rankingRules,
+        enableClassRanking: loaded.rankingRules.enableClassRanking !== false,
+        collectiveRankingScope: loaded.rankingRules.collectiveRankingScope || 'school',
+      });
+    }
+    if (
+      loaded.publishedRankings !== undefined &&
+      loaded.publishedRankings !== null &&
+      (loaded.publishedRankings.length > 0 || Boolean(syncedMap.publishedRankings))
+    ) {
+      setPublishedRankings(loaded.publishedRankings);
+    }
+    if (loaded.moodleConfig) {
+      setMoodleConfig(loaded.moodleConfig);
+    }
+  };
+
+  const loadFromFirebase = async (roleOverride?: UserRole): Promise<boolean> => {
+    if (!auth.currentUser || !auth.currentUser.emailVerified) return false;
+    setFirebaseStatus('syncing');
+    try {
+      const fbEmail = (auth.currentUser.email || '').toLowerCase();
+      const effectiveRole: UserRole =
+        roleOverride || (fbEmail === SUPER_ADMIN_EMAIL ? 'super_admin' : currentRole);
+      const loaded = await loadStateFromFirebase(effectiveRole);
+      if (!loaded) {
+        setFirebaseStatus('error');
+        return false;
+      }
+      applyLoadedFirebaseState(loaded);
+      setIsCloudHydrated(true);
+      setFirebaseStatus('synced');
+      const syncLabel = loaded.metadata?.updatedAt
+        ? new Date(loaded.metadata.updatedAt).toLocaleString('vi-VN')
+        : new Date().toLocaleTimeString('vi-VN');
+      persistLastSync(syncLabel);
+      return true;
+    } catch (err) {
+      console.warn('Firestore hydration notice:', err);
+      setFirebaseStatus('error');
+      return false;
+    }
+  };
+
+  // Boot connection check, public published hydration, and persisted-auth Cloud hydration
   useEffect(() => {
-    testFirestoreConnection().then((connected) => {
+    let mounted = true;
+
+    testFirestoreConnection().then(async (connected) => {
+      if (!mounted) return;
       setFirebaseStatus(connected ? 'connected' : 'disconnected');
       if (connected) {
-        fetchStudyTopicsFromFirestore(Boolean(auth.currentUser)).then((remoteTopics) => {
-          if (remoteTopics.length > 0) {
-            setStudyTopics((prev) => {
-              const map = new Map<string, StudyTopic>();
-              prev.forEach((t) => map.set(t.id, t));
-              remoteTopics.forEach((rt) => map.set(rt.id, rt));
-              return Array.from(map.values());
-            });
-          }
-        });
+        const pubData = await loadPublicDataFromFirestore();
+        if (!mounted) return;
+        if (pubData.publishedRankings && pubData.publishedRankings.length > 0) {
+          setPublishedRankings(pubData.publishedRankings);
+        }
+        if (pubData.studyTopics.length > 0) {
+          setStudyTopics((prev) => {
+            const map = new Map<string, StudyTopic>();
+            prev.forEach((t) => map.set(t.id, t));
+            pubData.studyTopics.forEach((rt) => map.set(rt.id, rt));
+            return Array.from(map.values());
+          });
+        }
       }
     });
+
+    const unsubscribe = onAuthStateChanged(auth, async (fbUser) => {
+      if (!mounted) return;
+      if (fbUser && fbUser.emailVerified && fbUser.email) {
+        const cleanEmail = fbUser.email.toLowerCase();
+        let inferredRole: UserRole = cleanEmail === SUPER_ADMIN_EMAIL ? 'super_admin' : 'teacher';
+        if (cleanEmail !== SUPER_ADMIN_EMAIL) {
+          try {
+            const acct = await fetchEmailAccountFromFirestore(cleanEmail);
+            if (acct?.role) inferredRole = acct.role;
+          } catch {
+            // Fallback to teacher lookup
+          }
+        }
+        await loadFromFirebase(inferredRole);
+      }
+    });
+
+    return () => {
+      mounted = false;
+      unsubscribe();
+    };
   }, []);
 
   const syncToFirebase = async (): Promise<boolean> => {
@@ -443,12 +649,14 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         auditLogs,
         rankingRules,
         publishedRankings,
+        moodleConfig,
       });
       if (res.success) {
         setFirebaseStatus('synced');
+        setIsCloudHydrated(true);
         const timeStr = new Date().toLocaleTimeString('vi-VN');
-        setLastFirebaseSync(timeStr);
-        logAction('BACKUP', 'SYSTEM', `Đồng bộ toàn bộ dữ liệu lên Firebase Firestore (wise-compiler-761jg) lúc ${timeStr}.`);
+        persistLastSync(timeStr);
+        logAction('BACKUP', 'SYSTEM', `Đồng bộ toàn bộ dữ liệu lên Firebase Firestore lúc ${timeStr}.`);
         return true;
       } else {
         setFirebaseStatus('error');
@@ -536,34 +744,8 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     };
 
     setAuditLogs((prev) => [newLog, ...prev]);
-  };
-
-  // Switch role & current user (Strictly gated to authenticated Super Admin testing mode)
-  const handleSetCurrentRole = (role: UserRole) => {
-    if (!isLoggedIn || !isSuperAdminSession) return;
-    setCurrentRole(role);
-    if (role === 'super_admin' && authenticatedSuperAdmin) {
-      setCurrentUser(authenticatedSuperAdmin);
-      logAction('LOGIN', 'USER', `Super Admin trở về chế độ Quản trị Tối cao (${authenticatedSuperAdmin.email})`);
-      return;
-    }
-    const targetUser =
-      users.find((u) => u.role === role && u.status === 'active') ||
-      users.find((u) => u.role === role) ||
-      authenticatedSuperAdmin ||
-      users[0];
-    setCurrentUser(targetUser);
-    logAction('LOGIN', 'USER', `Super Admin kiểm thử hệ thống với vai trò: ${role.toUpperCase()} (${targetUser.fullName})`);
-  };
-
-  const switchUser = (userId: string) => {
-    if (!isLoggedIn || !isSuperAdminSession) return;
-    const u = users.find((x) => x.id === userId);
-    if (u) {
-      setCurrentUser(u);
-      setCurrentRole(u.role);
-      setIsLoggedIn(true);
-      logAction('LOGIN', 'USER', `Super Admin chuyển kiểm thử tài khoản: ${u.fullName} (${u.role.toUpperCase()})`);
+    if (auth.currentUser && auth.currentUser.emailVerified) {
+      void upsertDocInFirestore('auditLogs', newLog.id, newLog as unknown as Record<string, unknown>);
     }
   };
 
@@ -577,12 +759,19 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
           (u) => u.email.toLowerCase() === remoteEmail || u.id === remote.id
         );
         if (idx === -1) {
-          merged.unshift(remote);
+          merged.unshift({
+            ...remote,
+            permissions: mergePermissionsWithDefaults(remote.role, remote.permissions),
+          });
         } else {
+          const mergedRole = remote.role || merged[idx].role;
           merged[idx] = {
             ...merged[idx],
             ...remote,
-            permissions: merged[idx].permissions || remote.permissions,
+            permissions: mergePermissionsWithDefaults(
+              mergedRole,
+              merged[idx].permissions || remote.permissions
+            ),
           };
         }
       });
@@ -638,13 +827,13 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
     const updatedUser: User = {
       ...user,
+      permissions: mergePermissionsWithDefaults(user.role, user.permissions),
       lastLogin: new Date().toISOString().replace('T', ' ').substring(0, 16),
     };
 
     setUsers((prev) => prev.map((u) => (u.id === user!.id ? updatedUser : u)));
     setCurrentUser(updatedUser);
     setCurrentRole(updatedUser.role);
-    setAuthenticatedSuperAdmin(null);
     setIsLoggedIn(true);
 
     logAction('LOGIN', 'USER', `Đăng nhập thành công với vai trò: ${updatedUser.role.toUpperCase()} (${updatedUser.fullName})`);
@@ -680,8 +869,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       if (cleanEmail === SUPER_ADMIN_EMAIL) {
         try {
           await syncSuperAdminDoc(fbAccount.uid, cleanEmail);
-          const remoteAccounts = await fetchAllEmailAccountsFromFirestore();
-          mergeRemoteEmailAccounts(remoteAccounts);
+          await loadFromFirebase('super_admin');
         } catch (err) {
           console.warn('Firestore Super Admin bootstrap sync notice:', err);
         }
@@ -715,7 +903,6 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
           prev.map((u) => (u.id === updatedSuper.id ? updatedSuper : u))
         );
         setCurrentUser(updatedSuper);
-        setAuthenticatedSuperAdmin(updatedSuper);
         setCurrentRole('super_admin');
         setIsLoggedIn(true);
 
@@ -800,6 +987,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
       const updatedUser: User = {
         ...matchedUser,
+        permissions: mergePermissionsWithDefaults(matchedUser.role, matchedUser.permissions),
         emailVerified: true,
         verifiedAt: verifiedAtVal,
         firebaseUid: fbAccount.uid,
@@ -814,17 +1002,13 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         return prev.map((u, idx) => (idx === existsIdx ? updatedUser : u));
       });
 
-      if (updatedUser.role === 'admin') {
-        try {
-          const remoteAccounts = await fetchAllEmailAccountsFromFirestore();
-          mergeRemoteEmailAccounts(remoteAccounts);
-        } catch {
-          // Ignore if offline or rule limited
-        }
+      try {
+        await loadFromFirebase(updatedUser.role);
+      } catch {
+        // Ignore if offline or rule limited
       }
 
       setCurrentUser(updatedUser);
-      setAuthenticatedSuperAdmin(null);
       setCurrentRole(updatedUser.role);
       setIsLoggedIn(true);
 
@@ -986,6 +1170,9 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         status: 'active',
       };
       setTeachers((prev) => [newTeacher, ...prev]);
+      if (auth.currentUser && auth.currentUser.emailVerified) {
+        void upsertDocInFirestore('teachers', newTeacher.id, newTeacher as unknown as Record<string, unknown>);
+      }
     } else {
       linkedTeacherId = matchedTeacher.id;
     }
@@ -1046,20 +1233,11 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     );
   };
 
-  const loginAsRole = (role: UserRole) => {
-    // Only permitted when already authenticated as Super Admin
-    if (!isLoggedIn || !isSuperAdminSession) {
-      return;
-    }
-    handleSetCurrentRole(role);
-  };
-
   const logout = () => {
     const prevName = currentUser ? currentUser.fullName : 'Tài khoản';
     logAction('LOGOUT', 'USER', `Đăng xuất an toàn tài khoản [${prevName}] khỏi hệ thống.`);
     void signOutFirebase();
     setCurrentUser(null);
-    setAuthenticatedSuperAdmin(null);
     setCurrentRole('student');
     setIsLoggedIn(false);
     setActiveExam(null);
@@ -1071,21 +1249,41 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     const id = `ay-${Date.now()}`;
     const newYear: AcademicYear = { ...yearData, id };
     setAcademicYears((prev) => [newYear, ...prev]);
+    if (auth.currentUser && auth.currentUser.emailVerified) {
+      void upsertDocInFirestore('academicYears', id, newYear as unknown as Record<string, unknown>);
+    }
     logAction('CREATE', 'ACADEMIC_YEAR', `Thêm năm học mới: ${yearData.name} (${yearData.code})`);
   };
 
   const updateAcademicYear = (id: string, updates: Partial<AcademicYear>) => {
-    setAcademicYears((prev) => prev.map((y) => (y.id === id ? { ...y, ...updates } : y)));
+    let updatedYear: AcademicYear | null = null;
+    setAcademicYears((prev) =>
+      prev.map((y) => {
+        if (y.id === id) {
+          updatedYear = { ...y, ...updates };
+          return updatedYear;
+        }
+        return y;
+      })
+    );
+    if (updatedYear && auth.currentUser && auth.currentUser.emailVerified) {
+      void upsertDocInFirestore('academicYears', id, updatedYear as unknown as Record<string, unknown>);
+    }
     logAction('UPDATE', 'ACADEMIC_YEAR', `Cập nhật thông tin năm học ID: ${id}`);
   };
 
   const setCurrentAcademicYear = (id: string) => {
-    setAcademicYears((prev) =>
-      prev.map((y) => ({
-        ...y,
-        isCurrent: y.id === id,
-      }))
-    );
+    const nextYears = academicYears.map((y) => ({
+      ...y,
+      isCurrent: y.id === id,
+    }));
+    setAcademicYears(nextYears);
+    if (auth.currentUser && auth.currentUser.emailVerified) {
+      void bulkUpsertDocsInFirestore(
+        'academicYears',
+        nextYears as unknown as Array<Record<string, unknown> & { id?: string }>
+      );
+    }
     const target = academicYears.find((y) => y.id === id);
     logAction('UPDATE', 'ACADEMIC_YEAR', `Đặt năm học hiện tại: ${target?.name}`);
   };
@@ -1177,6 +1375,22 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
     // Cascade subject rename to linked records so nothing becomes orphaned
     if (existing.name !== nextName) {
+      const updatedTeachers = teachers
+        .filter((t) => t.subject === existing.name)
+        .map((t) => ({ ...t, subject: nextName }));
+      const updatedQuestions = questions
+        .filter((q) => q.subject === existing.name)
+        .map((q) => ({ ...q, subject: nextName }));
+      const updatedExams = exams
+        .filter((ex) => ex.subject === existing.name)
+        .map((ex) => ({ ...ex, subject: nextName }));
+      const updatedTopics = studyTopics
+        .filter((tp) => tp.subject === existing.name)
+        .map((tp) => ({ ...tp, subject: nextName }));
+      const updatedUsers = users
+        .filter((u) => u.subject === existing.name)
+        .map((u) => ({ ...u, subject: nextName }));
+
       setTeachers((prev) =>
         prev.map((t) => (t.subject === existing.name ? { ...t, subject: nextName } : t))
       );
@@ -1192,6 +1406,24 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       setUsers((prev) =>
         prev.map((u) => (u.subject === existing.name ? { ...u, subject: nextName } : u))
       );
+
+      if (auth.currentUser && auth.currentUser.emailVerified) {
+        if (updatedTeachers.length) {
+          void bulkUpsertDocsInFirestore('teachers', updatedTeachers as unknown as Array<Record<string, unknown> & { id?: string }>);
+        }
+        if (updatedQuestions.length) {
+          void bulkUpsertDocsInFirestore('questions', updatedQuestions as unknown as Array<Record<string, unknown> & { id?: string }>);
+        }
+        if (updatedExams.length) {
+          void bulkUpsertDocsInFirestore('exams', updatedExams as unknown as Array<Record<string, unknown> & { id?: string }>);
+        }
+        updatedTopics.forEach((tp) => {
+          void upsertStudyTopicInFirestore(tp).catch(() => {});
+        });
+        updatedUsers.forEach((u) => {
+          void upsertUserAndEmailAccountInFirestore(u).catch(() => {});
+        });
+      }
     }
 
     if (auth.currentUser) {
@@ -1451,31 +1683,61 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   // Classes
   const addClass = (clsData: Omit<SchoolClass, 'id'>) => {
     const id = `cls-${Date.now()}`;
-    const newClass: SchoolClass = { ...clsData, id };
+    const newClass: SchoolClass = { ...clsData, id, campus: clsData.campus || 'Điểm chính' };
     setClasses((prev) => [...prev, newClass]);
+    if (auth.currentUser && auth.currentUser.emailVerified) {
+      void upsertDocInFirestore('classes', id, newClass as unknown as Record<string, unknown>);
+    }
     logAction('CREATE', 'CLASS', `Tạo lớp học mới: ${clsData.name} (Khối ${clsData.grade})`);
   };
 
   const updateClass = (id: string, updates: Partial<SchoolClass>) => {
-    setClasses((prev) => prev.map((c) => (c.id === id ? { ...c, ...updates } : c)));
+    let updatedClass: SchoolClass | null = null;
+    setClasses((prev) =>
+      prev.map((c) => {
+        if (c.id === id) {
+          updatedClass = { ...c, ...updates };
+          return updatedClass;
+        }
+        return c;
+      })
+    );
+    if (updatedClass && auth.currentUser && auth.currentUser.emailVerified) {
+      void upsertDocInFirestore('classes', id, updatedClass as unknown as Record<string, unknown>);
+    }
     logAction('UPDATE', 'CLASS', `Cập nhật lớp học ID: ${id}`);
   };
 
   const deleteClass = (id: string) => {
     const target = classes.find((c) => c.id === id);
     setClasses((prev) => prev.filter((c) => c.id !== id));
+    if (auth.currentUser && auth.currentUser.emailVerified) {
+      void deleteDocFromFirestore('classes', id);
+    }
     logAction('DELETE', 'CLASS', `Xóa lớp học: ${target?.name || id}`);
   };
 
   const bulkUpdateClasses = (classIds: string[], updates: Partial<SchoolClass>) => {
     if (!classIds.length) return;
+    const updatedItems = classes
+      .filter((c) => classIds.includes(c.id))
+      .map((c) => ({ ...c, ...updates }));
     setClasses((prev) => prev.map((c) => (classIds.includes(c.id) ? { ...c, ...updates } : c)));
+    if (auth.currentUser && auth.currentUser.emailVerified && updatedItems.length > 0) {
+      void bulkUpsertDocsInFirestore(
+        'classes',
+        updatedItems as unknown as Array<Record<string, unknown> & { id?: string }>
+      );
+    }
     logAction('UPDATE', 'CLASS', `Cập nhật hàng loạt ${classIds.length} lớp học.`);
   };
 
   const bulkDeleteClasses = (classIds: string[]) => {
     if (!classIds.length) return;
     setClasses((prev) => prev.filter((c) => !classIds.includes(c.id)));
+    if (auth.currentUser && auth.currentUser.emailVerified) {
+      void bulkDeleteDocsFromFirestore('classes', classIds);
+    }
     logAction('DELETE', 'CLASS', `Xóa hàng loạt ${classIds.length} lớp học.`);
   };
 
@@ -1483,28 +1745,40 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     if (!newClasses.length) return;
     const items: SchoolClass[] = newClasses.map((c, idx) => ({
       ...c,
+      campus: c.campus || 'Điểm chính',
       id: `cls-imp-${Date.now()}-${idx}`,
     }));
     setClasses((prev) => [...prev, ...items]);
+    if (auth.currentUser && auth.currentUser.emailVerified) {
+      void bulkUpsertDocsInFirestore(
+        'classes',
+        items as unknown as Array<Record<string, unknown> & { id?: string }>
+      );
+    }
     logAction('IMPORT', 'CLASS', `Nhập hàng loạt ${items.length} lớp học từ Excel.`);
   };
 
   const toggleClassLock = (id: string) => {
+    let updatedClass: SchoolClass | null = null;
     setClasses((prev) =>
       prev.map((c) => {
         if (c.id === id) {
           const newLocked = !c.isLocked;
+          updatedClass = { ...c, isLocked: newLocked };
           logAction(
             'UPDATE',
             'CLASS',
             `${newLocked ? 'Khóa sổ danh sách' : 'Mở khóa sổ danh sách'} lớp: ${c.name}`,
             newLocked ? 'WARNING' : 'SUCCESS'
           );
-          return { ...c, isLocked: newLocked };
+          return updatedClass;
         }
         return c;
       })
     );
+    if (updatedClass && auth.currentUser && auth.currentUser.emailVerified) {
+      void upsertDocInFirestore('classes', id, updatedClass as unknown as Record<string, unknown>);
+    }
   };
 
   // Teachers
@@ -1512,17 +1786,35 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     const id = `tch-${Date.now()}`;
     const newTeacher: Teacher = { ...tData, id };
     setTeachers((prev) => [...prev, newTeacher]);
+    if (auth.currentUser && auth.currentUser.emailVerified) {
+      void upsertDocInFirestore('teachers', id, newTeacher as unknown as Record<string, unknown>);
+    }
     logAction('CREATE', 'TEACHER', `Thêm giáo viên: ${tData.fullName} (${tData.subject})`);
   };
 
   const updateTeacher = (id: string, updates: Partial<Teacher>) => {
-    setTeachers((prev) => prev.map((t) => (t.id === id ? { ...t, ...updates } : t)));
+    let updatedTeacher: Teacher | null = null;
+    setTeachers((prev) =>
+      prev.map((t) => {
+        if (t.id === id) {
+          updatedTeacher = { ...t, ...updates };
+          return updatedTeacher;
+        }
+        return t;
+      })
+    );
+    if (updatedTeacher && auth.currentUser && auth.currentUser.emailVerified) {
+      void upsertDocInFirestore('teachers', id, updatedTeacher as unknown as Record<string, unknown>);
+    }
     logAction('UPDATE', 'TEACHER', `Cập nhật hồ sơ giáo viên ID: ${id}`);
   };
 
   const deleteTeacher = (id: string) => {
     const target = teachers.find((t) => t.id === id);
     setTeachers((prev) => prev.filter((t) => t.id !== id));
+    if (auth.currentUser && auth.currentUser.emailVerified) {
+      void deleteDocFromFirestore('teachers', id);
+    }
     logAction('DELETE', 'TEACHER', `Xóa giáo viên: ${target?.fullName || id}`);
   };
 
@@ -1532,6 +1824,12 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       id: `tch-imp-${Date.now()}-${idx}`,
     }));
     setTeachers((prev) => [...items, ...prev]);
+    if (auth.currentUser && auth.currentUser.emailVerified && items.length > 0) {
+      void bulkUpsertDocsInFirestore(
+        'teachers',
+        items as unknown as Array<Record<string, unknown> & { id?: string }>
+      );
+    }
     logAction('IMPORT', 'TEACHER', `Nhập ${items.length} giáo viên thành công từ Excel.`);
   };
 
@@ -1540,23 +1838,50 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     const id = `stu-${Date.now()}`;
     const newStudent: Student = { ...sData, id };
     setStudents((prev) => [...prev, newStudent]);
+    if (auth.currentUser && auth.currentUser.emailVerified) {
+      void upsertDocInFirestore('students', id, newStudent as unknown as Record<string, unknown>);
+    }
     logAction('CREATE', 'STUDENT', `Thêm học sinh mới: ${sData.fullName} (${sData.studentCode})`);
   };
 
   const updateStudent = (id: string, updates: Partial<Student>) => {
-    setStudents((prev) => prev.map((s) => (s.id === id ? { ...s, ...updates } : s)));
+    let updatedStudent: Student | null = null;
+    setStudents((prev) =>
+      prev.map((s) => {
+        if (s.id === id) {
+          updatedStudent = { ...s, ...updates };
+          return updatedStudent;
+        }
+        return s;
+      })
+    );
+    if (updatedStudent && auth.currentUser && auth.currentUser.emailVerified) {
+      void upsertDocInFirestore('students', id, updatedStudent as unknown as Record<string, unknown>);
+    }
     logAction('UPDATE', 'STUDENT', `Cập nhật thông tin học sinh ID: ${id}`);
   };
 
   const deleteStudent = (id: string) => {
     const target = students.find((s) => s.id === id);
     setStudents((prev) => prev.filter((s) => s.id !== id));
+    if (auth.currentUser && auth.currentUser.emailVerified) {
+      void deleteDocFromFirestore('students', id);
+    }
     logAction('DELETE', 'STUDENT', `Xóa học sinh: ${target?.fullName || id}`);
   };
 
   const bulkUpdateStudents = (studentIds: string[], updates: Partial<Student>) => {
     if (!studentIds.length) return;
+    const updatedItems = students
+      .filter((s) => studentIds.includes(s.id))
+      .map((s) => ({ ...s, ...updates }));
     setStudents((prev) => prev.map((s) => (studentIds.includes(s.id) ? { ...s, ...updates } : s)));
+    if (auth.currentUser && auth.currentUser.emailVerified && updatedItems.length > 0) {
+      void bulkUpsertDocsInFirestore(
+        'students',
+        updatedItems as unknown as Array<Record<string, unknown> & { id?: string }>
+      );
+    }
     logAction('UPDATE', 'STUDENT', `Chỉnh sửa hàng loạt ${studentIds.length} hồ sơ học sinh.`);
   };
 
@@ -1564,6 +1889,9 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     if (!studentIds.length) return;
     const count = studentIds.length;
     setStudents((prev) => prev.filter((s) => !studentIds.includes(s.id)));
+    if (auth.currentUser && auth.currentUser.emailVerified) {
+      void bulkDeleteDocsFromFirestore('students', studentIds);
+    }
     logAction('DELETE', 'STUDENT', `Xóa hàng loạt ${count} học sinh thành công.`);
   };
 
@@ -1573,6 +1901,12 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       id: `stu-imp-${Date.now()}-${idx}`,
     }));
     setStudents((prev) => [...items, ...prev]);
+    if (auth.currentUser && auth.currentUser.emailVerified && items.length > 0) {
+      void bulkUpsertDocsInFirestore(
+        'students',
+        items as unknown as Array<Record<string, unknown> & { id?: string }>
+      );
+    }
     logAction('IMPORT', 'STUDENT', `Nhập dữ liệu thành công ${items.length} học sinh từ file Excel.`);
   };
 
@@ -1734,17 +2068,26 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   };
 
   const updateUserPermissions = (id: string, permissions: UserPermissions) => {
+    if (!checkIsSuperAdmin(currentUser)) return;
     const existing = users.find((u) => u.id === id);
     if (!existing) return;
-    const updatedUser: User = { ...existing, permissions };
+    const isProtectedSuper =
+      existing.role === 'super_admin' || existing.email.toLowerCase() === SUPER_ADMIN_EMAIL;
+    const nextPermissions = isProtectedSuper
+      ? mergePermissionsWithDefaults('super_admin')
+      : mergePermissionsWithDefaults(existing.role, permissions);
+    const updatedUser: User = { ...existing, permissions: nextPermissions };
 
     setUsers((prev) => prev.map((u) => (u.id === id ? updatedUser : u)));
+    if (currentUser?.id === id) {
+      setCurrentUser(updatedUser);
+    }
     if (auth.currentUser) {
       void upsertUserAndEmailAccountInFirestore(updatedUser).catch((err) =>
         console.warn('Firestore updateUserPermissions sync warning:', err)
       );
     }
-    logAction('UPDATE', 'USER', `Thay đổi chi tiết phân quyền cho tài khoản: ${existing.username}`);
+    logAction('UPDATE', 'USER', `Super Admin cập nhật chi tiết phân quyền cho tài khoản: ${existing.username}`);
   };
 
   // Question Bank
@@ -1758,17 +2101,35 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       createdBy: currentUser ? currentUser.fullName : 'Quản trị viên',
     };
     setQuestions((prev) => [newQuestion, ...prev]);
+    if (auth.currentUser && auth.currentUser.emailVerified) {
+      void upsertDocInFirestore('questions', id, newQuestion as unknown as Record<string, unknown>);
+    }
     logAction('CREATE', 'QUESTION_BANK', `Thêm câu hỏi mới mã: ${qData.code} (${qData.subject})`);
   };
 
   const updateQuestion = (id: string, updates: Partial<Question>) => {
-    setQuestions((prev) => prev.map((q) => (q.id === id ? { ...q, ...updates } : q)));
+    let updatedQ: Question | null = null;
+    setQuestions((prev) =>
+      prev.map((q) => {
+        if (q.id === id) {
+          updatedQ = { ...q, ...updates };
+          return updatedQ;
+        }
+        return q;
+      })
+    );
+    if (updatedQ && auth.currentUser && auth.currentUser.emailVerified) {
+      void upsertDocInFirestore('questions', id, updatedQ as unknown as Record<string, unknown>);
+    }
     logAction('UPDATE', 'QUESTION_BANK', `Cập nhật câu hỏi ID: ${id}`);
   };
 
   const deleteQuestion = (id: string) => {
     const target = questions.find((q) => q.id === id);
     setQuestions((prev) => prev.filter((q) => q.id !== id));
+    if (auth.currentUser && auth.currentUser.emailVerified) {
+      void deleteDocFromFirestore('questions', id);
+    }
     logAction('DELETE', 'QUESTION_BANK', `Xóa câu hỏi: ${target?.code || id}`);
   };
 
@@ -1781,6 +2142,12 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       createdBy: currentUser ? currentUser.fullName : 'Quản trị viên',
     }));
     setQuestions((prev) => [...items, ...prev]);
+    if (auth.currentUser && auth.currentUser.emailVerified && items.length > 0) {
+      void bulkUpsertDocsInFirestore(
+        'questions',
+        items as unknown as Array<Record<string, unknown> & { id?: string }>
+      );
+    }
     logAction('IMPORT', 'QUESTION_BANK', `Nhập thành công ${items.length} câu hỏi vào ngân hàng từ Excel.`);
   };
 
@@ -1795,39 +2162,63 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       createdBy: currentUser ? currentUser.fullName : 'Quản trị viên',
     };
     setExams((prev) => [newExam, ...prev]);
+    if (auth.currentUser && auth.currentUser.emailVerified) {
+      void upsertDocInFirestore('exams', id, newExam as unknown as Record<string, unknown>);
+    }
     logAction('CREATE', 'EXAM', `Tạo cuộc thi/đề thi mới: ${examData.title} (${examData.code})`);
   };
 
   const updateExam = (id: string, updates: Partial<Exam>) => {
-    setExams((prev) => prev.map((e) => (e.id === id ? { ...e, ...updates } : e)));
+    let updatedExam: Exam | null = null;
+    setExams((prev) =>
+      prev.map((e) => {
+        if (e.id === id) {
+          updatedExam = { ...e, ...updates };
+          return updatedExam;
+        }
+        return e;
+      })
+    );
+    if (updatedExam && auth.currentUser && auth.currentUser.emailVerified) {
+      void upsertDocInFirestore('exams', id, updatedExam as unknown as Record<string, unknown>);
+    }
     logAction('UPDATE', 'EXAM', `Cập nhật cấu hình đề thi ID: ${id}`);
   };
 
   const deleteExam = (id: string) => {
     const target = exams.find((e) => e.id === id);
     setExams((prev) => prev.filter((e) => e.id !== id));
+    if (auth.currentUser && auth.currentUser.emailVerified) {
+      void deleteDocFromFirestore('exams', id);
+    }
     logAction('DELETE', 'EXAM', `Xóa cuộc thi: ${target?.title || id}`);
   };
 
   const toggleExamStatus = (id: string) => {
+    let updatedExam: Exam | null = null;
     setExams((prev) =>
       prev.map((e) => {
         if (e.id === id) {
           const newStatus: ExamStatus = e.status === 'ongoing' ? 'completed' : 'ongoing';
+          updatedExam = { ...e, status: newStatus };
           logAction(
             'UPDATE',
             'EXAM',
             `${newStatus === 'ongoing' ? 'Mở kỳ thi trực tuyến' : 'Đóng / Kết thúc kỳ thi'}: ${e.title} (${e.code})`,
             newStatus === 'ongoing' ? 'SUCCESS' : 'WARNING'
           );
-          return { ...e, status: newStatus };
+          return updatedExam;
         }
         return e;
       })
     );
+    if (updatedExam && auth.currentUser && auth.currentUser.emailVerified) {
+      void upsertDocInFirestore('exams', id, updatedExam as unknown as Record<string, unknown>);
+    }
   };
 
   const toggleLockExamResults = (id: string) => {
+    let updatedExam: Exam | null = null;
     setExams((prev) =>
       prev.map((e) => {
         if (e.id === id) {
@@ -1840,29 +2231,49 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
             `${newLocked ? 'Khóa sổ kết quả hội thi' : 'Mở khóa kết quả hội thi'}: ${e.title} (${e.code})`,
             newLocked ? 'WARNING' : 'SUCCESS'
           );
-          return {
+          updatedExam = {
             ...e,
             isResultsLocked: newLocked,
             resultsLockedAt: newLocked ? nowStr : undefined,
             resultsLockedBy: newLocked ? adminName : undefined,
             status: newLocked ? 'completed' : e.status,
           };
+          return updatedExam;
         }
         return e;
       })
     );
+    if (updatedExam && auth.currentUser && auth.currentUser.emailVerified) {
+      void upsertDocInFirestore('exams', id, updatedExam as unknown as Record<string, unknown>);
+    }
   };
 
   // Submissions & Proctoring
   const addAttempt = (attempt: ExamAttempt) => {
     setAttempts((prev) => [attempt, ...prev]);
+    if (auth.currentUser && auth.currentUser.emailVerified) {
+      void upsertDocInFirestore('attempts', attempt.id, attempt as unknown as Record<string, unknown>);
+    }
   };
 
   const updateAttempt = (id: string, updates: Partial<ExamAttempt>) => {
-    setAttempts((prev) => prev.map((a) => (a.id === id ? { ...a, ...updates } : a)));
+    let updatedAttempt: ExamAttempt | null = null;
+    setAttempts((prev) =>
+      prev.map((a) => {
+        if (a.id === id) {
+          updatedAttempt = { ...a, ...updates };
+          return updatedAttempt;
+        }
+        return a;
+      })
+    );
+    if (updatedAttempt && auth.currentUser && auth.currentUser.emailVerified) {
+      void upsertDocInFirestore('attempts', id, updatedAttempt as unknown as Record<string, unknown>);
+    }
   };
 
   const disqualifyStudent = (attemptId: string, reason: string) => {
+    let updatedAttempt: ExamAttempt | null = null;
     setAttempts((prev) =>
       prev.map((a) => {
         if (a.id === attemptId) {
@@ -1872,20 +2283,25 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
             `Cán bộ coi thi đình chỉ thi thí sinh ${a.studentName} (${a.studentCode}). Lý do: ${reason}`,
             'DANGER'
           );
-          return {
+          updatedAttempt = {
             ...a,
             status: 'disqualified',
             score: 0,
             passed: false,
             proctorNotes: `Đình chỉ thi: ${reason}`,
           };
+          return updatedAttempt;
         }
         return a;
       })
     );
+    if (updatedAttempt && auth.currentUser && auth.currentUser.emailVerified) {
+      void upsertDocInFirestore('attempts', attemptId, updatedAttempt as unknown as Record<string, unknown>);
+    }
   };
 
   const warnStudent = (attemptId: string, warningMessage: string) => {
+    let updatedAttempt: ExamAttempt | null = null;
     setAttempts((prev) =>
       prev.map((a) => {
         if (a.id === attemptId) {
@@ -1895,14 +2311,18 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
             `Cán bộ gửi cảnh cáo tới thí sinh ${a.studentName}: "${warningMessage}"`,
             'WARNING'
           );
-          return {
+          updatedAttempt = {
             ...a,
             proctorNotes: (a.proctorNotes ? a.proctorNotes + ' | ' : '') + `Cảnh cáo: ${warningMessage}`,
           };
+          return updatedAttempt;
         }
         return a;
       })
     );
+    if (updatedAttempt && auth.currentUser && auth.currentUser.emailVerified) {
+      void upsertDocInFirestore('attempts', attemptId, updatedAttempt as unknown as Record<string, unknown>);
+    }
   };
 
   // Active Exam Flow for Student
@@ -2082,20 +2502,29 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     updateAttempt(activeAttempt.id, finishedAttempt);
 
     // Update student stats
+    let updatedStudentStats: Student | null = null;
     setStudents((prev) =>
       prev.map((s) => {
         if (s.id === finishedAttempt.studentId) {
           const newExamCount = s.examCount + 1;
           const newTotalPoints = Number((s.totalPoints + calculatedScore).toFixed(1));
-          return {
+          updatedStudentStats = {
             ...s,
             examCount: newExamCount,
             totalPoints: newTotalPoints,
           };
+          return updatedStudentStats;
         }
         return s;
       })
     );
+    if (updatedStudentStats && auth.currentUser && auth.currentUser.emailVerified) {
+      void upsertDocInFirestore(
+        'students',
+        (updatedStudentStats as Student).id,
+        updatedStudentStats as unknown as Record<string, unknown>
+      );
+    }
 
     logAction(
       'SUBMIT_EXAM',
@@ -2106,7 +2535,13 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
   // Moodle Sync
   const updateMoodleConfig = (updates: Partial<MoodleSyncConfig>) => {
-    setMoodleConfig((prev) => ({ ...prev, ...updates }));
+    const nextConfig: MoodleSyncConfig = { ...moodleConfig, ...updates };
+    setMoodleConfig(nextConfig);
+    if (auth.currentUser && auth.currentUser.emailVerified) {
+      void saveMoodleConfigToFirestore(nextConfig).catch((err) =>
+        console.warn('Firestore moodleConfig sync warning:', err)
+      );
+    }
     logAction('UPDATE', 'SYSTEM', 'Cập nhật cấu hình kết nối Moodle LMS API');
   };
 
@@ -2118,11 +2553,17 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     await new Promise((r) => setTimeout(r, 1800));
 
     const nowStr = new Date().toLocaleString('vi-VN');
-    setMoodleConfig((prev) => ({
-      ...prev,
+    const nextConfig: MoodleSyncConfig = {
+      ...moodleConfig,
       status: 'connected',
       lastSyncTime: nowStr,
-    }));
+    };
+    setMoodleConfig(nextConfig);
+    if (auth.currentUser && auth.currentUser.emailVerified) {
+      void saveMoodleConfigToFirestore(nextConfig).catch((err) =>
+        console.warn('Firestore moodleConfig sync warning:', err)
+      );
+    }
 
     logAction(
       'UPDATE',
@@ -2232,6 +2673,10 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       );
     }
 
+    const updatedPublishedExams = exams
+      .filter((e) => examIds.includes(e.id))
+      .map((e) => ({ ...e, isResultsPublished: true, resultsPublishedAt: publishedAtStr }));
+
     setExams((prev) =>
       prev.map((e) =>
         examIds.includes(e.id)
@@ -2239,6 +2684,12 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
           : e
       )
     );
+    if (auth.currentUser && auth.currentUser.emailVerified && updatedPublishedExams.length > 0) {
+      void bulkUpsertDocsInFirestore(
+        'exams',
+        updatedPublishedExams as unknown as Array<Record<string, unknown> & { id?: string }>
+      );
+    }
 
     const summaryText =
       activeRules.enableClassRanking !== false
@@ -2267,6 +2718,16 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     }
 
     if (target) {
+      const updatedUnpublishedExams = exams
+        .filter((e) => target.examIds.includes(e.id))
+        .map((e) => {
+          const stillPublished = remaining.some((s) => s.isActive && s.examIds.includes(e.id));
+          return {
+            ...e,
+            isResultsPublished: stillPublished,
+            resultsPublishedAt: stillPublished ? e.resultsPublishedAt : undefined,
+          };
+        });
       setExams((prev) =>
         prev.map((e) => {
           if (!target.examIds.includes(e.id)) return e;
@@ -2278,6 +2739,12 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
           };
         })
       );
+      if (auth.currentUser && auth.currentUser.emailVerified && updatedUnpublishedExams.length > 0) {
+        void bulkUpsertDocsInFirestore(
+          'exams',
+          updatedUnpublishedExams as unknown as Array<Record<string, unknown> & { id?: string }>
+        );
+      }
       logAction('UPDATE', 'EXAM', `Thu hồi công bố bảng xếp hạng: ${target.title}`, 'WARNING');
     }
   };
@@ -2336,16 +2803,31 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         throw new Error('Định dạng tệp sao lưu không hợp lệ.');
       }
       const { data } = backupData;
-      if (data.users) setUsers(data.users);
-      if (data.academicYears) setAcademicYears(data.academicYears);
-      if (data.classes) {
-        setClasses(
-          data.classes.map((c: SchoolClass) => ({
+      const normalizedClasses = data.classes
+        ? data.classes.map((c: SchoolClass) => ({
             ...c,
             campus: c.campus || 'Điểm chính',
           }))
-        );
-      }
+        : undefined;
+      const normalizedTopics = data.studyTopics
+        ? data.studyTopics.map((t: StudyTopic) => ({
+            ...t,
+            isPublished: t.isPublished !== false,
+            materials: Array.isArray(t.materials) ? t.materials : [],
+          }))
+        : undefined;
+      const normalizedRules = data.rankingRules
+        ? {
+            ...initialRankingRules,
+            ...data.rankingRules,
+            enableClassRanking: data.rankingRules.enableClassRanking !== false,
+            collectiveRankingScope: data.rankingRules.collectiveRankingScope || 'school',
+          }
+        : undefined;
+
+      if (data.users) setUsers(data.users);
+      if (data.academicYears) setAcademicYears(data.academicYears);
+      if (normalizedClasses) setClasses(normalizedClasses);
       if (data.teachers) setTeachers(data.teachers);
       if (data.subjects) setSubjects(data.subjects);
       if (data.students) setStudents(data.students);
@@ -2353,17 +2835,30 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       if (data.exams) setExams(data.exams);
       if (data.attempts) setAttempts(data.attempts);
       if (data.auditLogs) setAuditLogs(data.auditLogs);
-      if (data.studyTopics) setStudyTopics(data.studyTopics);
+      if (normalizedTopics) setStudyTopics(normalizedTopics);
       if (data.classRankings) setClassRankings(data.classRankings);
       if (data.moodleConfig) setMoodleConfig(data.moodleConfig);
-      if (data.rankingRules) {
-        setRankingRules({
-          ...initialRankingRules,
-          ...data.rankingRules,
-          collectiveRankingScope: data.rankingRules.collectiveRankingScope || 'school',
+      if (normalizedRules) setRankingRules(normalizedRules);
+      if (data.publishedRankings) setPublishedRankings(data.publishedRankings);
+
+      if (auth.currentUser && auth.currentUser.emailVerified) {
+        void uploadStateToFirebase({
+          users: data.users,
+          academicYears: data.academicYears,
+          classes: normalizedClasses,
+          teachers: data.teachers,
+          subjects: data.subjects,
+          students: data.students,
+          questions: data.questions,
+          exams: data.exams,
+          attempts: data.attempts,
+          auditLogs: data.auditLogs,
+          studyTopics: normalizedTopics,
+          rankingRules: normalizedRules,
+          publishedRankings: data.publishedRankings,
+          moodleConfig: data.moodleConfig,
         });
       }
-      if (data.publishedRankings) setPublishedRankings(data.publishedRankings);
 
       logAction(
         'RESTORE',
@@ -2397,7 +2892,6 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     setActiveAttempt(null);
     setCurrentRole('student');
     setCurrentUser(null);
-    setAuthenticatedSuperAdmin(null);
     setIsLoggedIn(false);
     logAction('RESTORE', 'SYSTEM', 'Khôi phục hệ thống về dữ liệu mặc định ban đầu (Factory Reset).');
   };
@@ -2406,19 +2900,16 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     <AppContext.Provider
       value={{
         currentUser,
-        authenticatedSuperAdmin,
-        isSuperAdminSession,
+        isSuperAdminUser,
+        hasPermission,
         currentRole,
         isLoggedIn,
-        setCurrentRole: handleSetCurrentRole,
-        switchUser,
         login,
         loginWithGoogleEmail,
         registerTeacherWithEmail,
         approveTeacherAccount,
         rejectTeacherAccount,
         refreshEmailAccountsFromCloud,
-        loginAsRole,
         logout,
         academicYears,
         currentAcademicYear,
@@ -2507,7 +2998,9 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         resetToDefaults,
         firebaseStatus,
         lastFirebaseSync,
+        isCloudHydrated,
         syncToFirebase,
+        loadFromFirebase,
       }}
     >
       {children}

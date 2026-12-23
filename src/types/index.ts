@@ -6,12 +6,17 @@ export interface UserPermissions {
   canManageClasses: boolean;
   canManageStudents: boolean;
   canManageTeachers: boolean;
+  canManageSubjects: boolean;
+  canManageStudyTopics: boolean;
   canManageQuestionBank: boolean;
   canCreateExams: boolean;
   canProctorExams: boolean;
   canViewReports: boolean;
   canExportData: boolean;
+  canImportData: boolean;
   canBackupRestore: boolean;
+  canViewAuditLogs: boolean;
+  canManageMoodle: boolean;
 }
 
 export type TeacherApprovalStatus = 'approved' | 'pending_approval' | 'rejected';

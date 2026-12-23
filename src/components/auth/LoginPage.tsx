@@ -38,7 +38,6 @@ import {
   UserPlus,
   Youtube,
   Globe,
-  ExternalLink,
 } from 'lucide-react';
 
 type PortalTab = 'exams' | 'topics' | 'rankings' | 'lookup' | 'moodle' | 'login';
@@ -1923,20 +1922,7 @@ export const LoginPage: React.FC = () => {
               </div>
             )}
 
-            <div className="flex items-center justify-between pt-2 border-t border-slate-800">
-              {selectedTopicMaterial ? (
-                <a
-                  href={selectedTopicMaterial.url}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1.5 text-xs font-semibold text-indigo-400 hover:underline"
-                >
-                  <ExternalLink className="w-3.5 h-3.5" />
-                  <span>Mở liên kết nguồn trong tab mới</span>
-                </a>
-              ) : (
-                <span />
-              )}
+            <div className="flex items-center justify-end pt-2 border-t border-slate-800">
               <button
                 type="button"
                 onClick={() => {

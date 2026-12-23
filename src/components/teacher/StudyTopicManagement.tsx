@@ -17,7 +17,6 @@ import {
   EyeOff,
   CheckCircle2,
   AlertCircle,
-  ExternalLink,
   Layers,
   Tag,
   Play,
@@ -1132,16 +1131,7 @@ export const StudyTopicManagement: React.FC = () => {
 
             <EmbeddedMaterialViewer material={previewMaterial} />
 
-            <div className="flex items-center justify-between pt-2 border-t border-slate-100 text-xs">
-              <a
-                href={previewMaterial.url}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-1.5 text-indigo-600 hover:underline font-semibold"
-              >
-                <ExternalLink className="w-3.5 h-3.5" />
-                <span>Mở liên kết nguồn</span>
-              </a>
+            <div className="flex items-center justify-end pt-2 border-t border-slate-100 text-xs">
               <button
                 type="button"
                 onClick={() => setPreviewMaterial(null)}
