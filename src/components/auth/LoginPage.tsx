@@ -164,15 +164,15 @@ export const LoginPage: React.FC = () => {
       return;
     }
 
-    // If user entered an email address, automatically authenticate with Google
-    if (cleanIdentifier.includes('@')) {
+    // If user entered an email address without a password, authenticate with Google
+    if (cleanIdentifier.includes('@') && !password) {
       await handleGoogleEmailLogin(cleanIdentifier);
       return;
     }
 
     const res = login(cleanIdentifier, password);
     if (res.requiresGoogleAuth) {
-      await handleGoogleEmailLogin();
+      await handleGoogleEmailLogin(cleanIdentifier.includes('@') ? cleanIdentifier : undefined);
       return;
     }
 
@@ -1402,6 +1402,7 @@ export const LoginPage: React.FC = () => {
                       <input
                         type="text"
                         autoFocus
+                        autoComplete="username"
                         value={username}
                         onChange={(e) => setUsername(e.target.value)}
                         placeholder="Mã học sinh, tên đăng nhập hoặc email..."
@@ -1410,36 +1411,36 @@ export const LoginPage: React.FC = () => {
                     </div>
                   </div>
 
-                  {!username.includes('@') ? (
-                    <div>
-                      <label className="block text-xs font-semibold text-slate-300 mb-1.5">
-                        Mật khẩu
-                      </label>
-                      <div className="relative">
-                        <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-slate-400">
-                          <Lock className="w-4 h-4" />
-                        </div>
-                        <input
-                          type={showPassword ? 'text' : 'password'}
-                          value={password}
-                          onChange={(e) => setPassword(e.target.value)}
-                          placeholder="Nhập mật khẩu..."
-                          className="w-full pl-10 pr-10 py-2.5 bg-slate-950/70 border border-slate-700 rounded-xl text-sm text-white placeholder-slate-500 focus:outline-hidden focus:ring-2 focus:ring-indigo-500/40 focus:border-indigo-500 transition-colors"
-                        />
-                        <button
-                          type="button"
-                          onClick={() => setShowPassword(!showPassword)}
-                          className="absolute inset-y-0 right-0 pr-3.5 flex items-center text-slate-400 hover:text-slate-200 cursor-pointer"
-                        >
-                          {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                        </button>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-300 mb-1.5">
+                      Mật khẩu
+                    </label>
+                    <div className="relative">
+                      <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-slate-400">
+                        <Lock className="w-4 h-4" />
                       </div>
+                      <input
+                        type={showPassword ? 'text' : 'password'}
+                        autoComplete="current-password"
+                        value={password}
+                        onChange={(e) => setPassword(e.target.value)}
+                        placeholder="Nhập mật khẩu..."
+                        className="w-full pl-10 pr-10 py-2.5 bg-slate-950/70 border border-slate-700 rounded-xl text-sm text-white placeholder-slate-500 focus:outline-hidden focus:ring-2 focus:ring-indigo-500/40 focus:border-indigo-500 transition-colors"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowPassword(!showPassword)}
+                        className="absolute inset-y-0 right-0 pr-3.5 flex items-center text-slate-400 hover:text-slate-200 cursor-pointer"
+                      >
+                        {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                      </button>
                     </div>
-                  ) : (
-                    <p className="text-xs text-slate-400">
-                      Tài khoản Email sẽ tự động mở xác thực Google khi bạn nhấn Đăng nhập.
-                    </p>
-                  )}
+                    {username.includes('@') && (
+                      <p className="text-[11px] text-slate-400 mt-1.5">
+                        Với tài khoản Quản trị/Giáo viên dùng Google Email, có thể bỏ trống mật khẩu hoặc nhấn Tiếp tục với Google.
+                      </p>
+                    )}
+                  </div>
 
                   <div className="flex items-center justify-between text-xs">
                     <label className="flex items-center gap-2 text-slate-400 cursor-pointer">
