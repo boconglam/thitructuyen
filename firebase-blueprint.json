@@ -10,7 +10,8 @@
         "fullName": { "type": "string" },
         "email": { "type": "string" },
         "phone": { "type": "string" },
-        "role": { "type": "string", "enum": ["admin", "teacher", "student", "proctor"] },
+        "role": { "type": "string", "enum": ["super_admin", "admin", "teacher", "student", "proctor"] },
+        "isSuperAdmin": { "type": "boolean" },
         "status": { "type": "string", "enum": ["active", "locked"] },
         "createdAt": { "type": "string" },
         "lastLogin": { "type": "string" }
@@ -43,7 +44,9 @@
         "homeroomTeacherId": { "type": "string" },
         "homeroomTeacherName": { "type": "string" },
         "room": { "type": "string" },
-        "studentCount": { "type": "number" }
+        "studentCount": { "type": "number" },
+        "lockedStudentCount": { "type": "number" },
+        "isLocked": { "type": "boolean" }
       },
       "required": ["id", "name", "grade", "academicYearId"]
     },

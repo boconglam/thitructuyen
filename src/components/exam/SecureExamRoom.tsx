@@ -30,6 +30,7 @@ export const SecureExamRoom: React.FC = () => {
     updateExamAnswer,
     recordViolation,
     submitExam,
+    isExamResultsPublished,
   } = useApp();
 
   // Pre-exam verification step: 'pre_check' | 'taking' | 'submitted' | 'disqualified'
@@ -53,8 +54,9 @@ export const SecureExamRoom: React.FC = () => {
   // Submit confirmation modal
   const [isSubmitModalOpen, setIsSubmitModalOpen] = useState(false);
 
-  // Agreement checkbox
+  // Agreement checkbox & inline validation
   const [agreedTerms, setAgreedTerms] = useState(false);
+  const [termsError, setTermsError] = useState('');
 
   // Filter questions for this exam
   const examQuestions = questions.filter((q) => activeExam?.questionIds.includes(q.id));
@@ -220,8 +222,9 @@ export const SecureExamRoom: React.FC = () => {
 
   // Pre-Check Start Action
   const handleStartExam = async () => {
+    setTermsError('');
     if (!agreedTerms) {
-      alert('Vui lòng đánh dấu đồng ý cam kết trung thực trước khi bắt đầu.');
+      setTermsError('Vui lòng đánh dấu đồng ý cam kết trung thực trước khi bắt đầu.');
       return;
     }
 
@@ -323,11 +326,14 @@ export const SecureExamRoom: React.FC = () => {
           </div>
 
           {/* Terms checkbox */}
-          <label className="flex items-start gap-3 p-3.5 rounded-xl bg-indigo-50/50 border border-indigo-200 cursor-pointer mb-6">
+          <label className="flex items-start gap-3 p-3.5 rounded-xl bg-indigo-50/50 border border-indigo-200 cursor-pointer mb-4">
             <input
               type="checkbox"
               checked={agreedTerms}
-              onChange={(e) => setAgreedTerms(e.target.checked)}
+              onChange={(e) => {
+                setAgreedTerms(e.target.checked);
+                if (e.target.checked) setTermsError('');
+              }}
               className="w-4 h-4 mt-0.5 rounded text-indigo-600 focus:ring-indigo-500 cursor-pointer"
             />
             <span className="text-xs font-semibold text-indigo-950 leading-relaxed">
@@ -335,6 +341,11 @@ export const SecureExamRoom: React.FC = () => {
               rằng mọi vi phạm đều được hệ thống ghi vết và tự động đình chỉ bài thi.
             </span>
           </label>
+          {termsError && (
+            <div className="mb-4 p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-xs font-semibold text-rose-700">
+              {termsError}
+            </div>
+          )}
 
           <div className="flex items-center justify-between gap-4">
             <button
@@ -365,6 +376,7 @@ export const SecureExamRoom: React.FC = () => {
   // ===================== STEP 3: RESULT SUMMARY CARD =====================
   if (examStep === 'result') {
     const isDisqualified = activeAttempt.status === 'disqualified';
+    const isPublished = isExamResultsPublished(activeExam.id);
 
     return (
       <div className="max-w-2xl mx-auto py-8 px-4">
@@ -386,33 +398,47 @@ export const SecureExamRoom: React.FC = () => {
             </p>
           </div>
 
-          {/* Score display */}
-          <div className="p-6 rounded-2xl bg-slate-50 border border-slate-200 inline-block min-w-64">
-            <div className="text-xs font-bold uppercase tracking-wider text-slate-400 mb-1">Điểm số đạt được:</div>
-            <div
-              className={`text-5xl font-black ${
-                isDisqualified ? 'text-rose-600' : activeAttempt.passed ? 'text-emerald-600' : 'text-amber-600'
-              }`}
-            >
-              {activeAttempt.score}
-              <span className="text-xl font-normal text-slate-400"> / {activeExam.totalPoints}</span>
+          {/* Score display (gated until Ban tổ chức publishes results) */}
+          {isPublished ? (
+            <div className="p-6 rounded-2xl bg-slate-50 border border-slate-200 inline-block min-w-64">
+              <div className="text-xs font-bold uppercase tracking-wider text-slate-400 mb-1">Điểm số đạt được:</div>
+              <div
+                className={`text-5xl font-black ${
+                  isDisqualified ? 'text-rose-600' : activeAttempt.passed ? 'text-emerald-600' : 'text-amber-600'
+                }`}
+              >
+                {activeAttempt.score}
+                <span className="text-xl font-normal text-slate-400"> / {activeExam.totalPoints}</span>
+              </div>
+              <div className="mt-2">
+                {isDisqualified ? (
+                  <span className="px-3 py-1 rounded-full text-xs font-bold bg-rose-100 text-rose-800">
+                    ĐÌNH CHỈ THI
+                  </span>
+                ) : activeAttempt.passed ? (
+                  <span className="px-3 py-1 rounded-full text-xs font-bold bg-emerald-100 text-emerald-800">
+                    ĐẠT YÊU CẦU
+                  </span>
+                ) : (
+                  <span className="px-3 py-1 rounded-full text-xs font-bold bg-amber-100 text-amber-800">
+                    CHƯA ĐẠT
+                  </span>
+                )}
+              </div>
             </div>
-            <div className="mt-2">
-              {isDisqualified ? (
-                <span className="px-3 py-1 rounded-full text-xs font-bold bg-rose-100 text-rose-800">
-                  ĐÌNH CHỈ THI
-                </span>
-              ) : activeAttempt.passed ? (
-                <span className="px-3 py-1 rounded-full text-xs font-bold bg-emerald-100 text-emerald-800">
-                  ĐẠT YÊU CẦU
-                </span>
-              ) : (
-                <span className="px-3 py-1 rounded-full text-xs font-bold bg-amber-100 text-amber-800">
-                  CHƯA ĐẠT
-                </span>
-              )}
+          ) : (
+            <div className="p-6 rounded-2xl bg-indigo-50/70 border border-indigo-200 max-w-md mx-auto">
+              <div className="text-xs font-bold uppercase tracking-wider text-indigo-700 mb-1">
+                Bảo mật kết quả trước công bố
+              </div>
+              <p className="text-sm font-bold text-slate-800">
+                Bài làm của bạn đã được hệ thống ghi nhận &amp; mã hóa an toàn.
+              </p>
+              <p className="text-xs text-slate-600 mt-1.5 leading-relaxed">
+                Theo quy chế, điểm số, đáp án và bảng xếp hạng chỉ hiển thị sau khi Ban tổ chức công bố kết quả chính thức.
+              </p>
             </div>
-          </div>
+          )}
 
           {/* Anti-cheat audit record */}
           <div className="p-4 rounded-xl border text-left text-xs space-y-2 bg-slate-50 border-slate-200">
@@ -447,13 +473,15 @@ export const SecureExamRoom: React.FC = () => {
           </div>
 
           <div className="flex items-center justify-center gap-3 pt-4 border-t border-slate-100">
-            <button
-              onClick={() => window.print()}
-              className="flex items-center gap-2 px-4 py-2.5 rounded-xl border border-slate-200 text-slate-700 text-sm font-semibold hover:bg-slate-50 cursor-pointer"
-            >
-              <Printer className="w-4 h-4" />
-              In phiếu điểm
-            </button>
+            {isPublished && (
+              <button
+                onClick={() => window.print()}
+                className="flex items-center gap-2 px-4 py-2.5 rounded-xl border border-slate-200 text-slate-700 text-sm font-semibold hover:bg-slate-50 cursor-pointer"
+              >
+                <Printer className="w-4 h-4" />
+                In phiếu điểm
+              </button>
+            )}
             <button
               onClick={cancelActiveExam}
               className="flex items-center gap-2 px-6 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-bold shadow-md cursor-pointer"

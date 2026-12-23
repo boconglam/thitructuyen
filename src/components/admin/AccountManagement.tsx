@@ -35,6 +35,7 @@ export const AccountManagement: React.FC = () => {
   const [editingUser, setEditingUser] = useState<User | null>(null);
   const [selectedUserForPerms, setSelectedUserForPerms] = useState<User | null>(null);
   const [selectedUserIds, setSelectedUserIds] = useState<string[]>([]);
+  const [formError, setFormError] = useState('');
 
   // New user form state
   const [newUser, setNewUser] = useState({
@@ -64,8 +65,10 @@ export const AccountManagement: React.FC = () => {
     return matchesSearch && matchesRole;
   });
 
-  // Non-admin selectable users
-  const selectableFilteredUsers = filteredUsers.filter((u) => u.username !== 'admin');
+  // Non-super-admin selectable users
+  const selectableFilteredUsers = filteredUsers.filter(
+    (u) => u.username !== 'admin' && u.role !== 'super_admin' && !u.isSuperAdmin
+  );
   const isAllSelected =
     selectableFilteredUsers.length > 0 &&
     selectableFilteredUsers.every((u) => selectedUserIds.includes(u.id));
@@ -99,6 +102,7 @@ export const AccountManagement: React.FC = () => {
   };
 
   const handleOpenEdit = (user: User) => {
+    setFormError('');
     setEditingUser(user);
     setEditFormData({
       username: user.username,
@@ -112,17 +116,18 @@ export const AccountManagement: React.FC = () => {
 
   const handleSaveEdit = (e: React.FormEvent) => {
     e.preventDefault();
+    setFormError('');
     if (!editingUser) return;
-    if (!editFormData.username || !editFormData.fullName || !editFormData.email) {
-      alert('Vui lòng điền đủ thông tin bắt buộc.');
+    if (!editFormData.username.trim() || !editFormData.fullName.trim() || !editFormData.email.trim()) {
+      setFormError('Vui lòng điền đủ thông tin bắt buộc.');
       return;
     }
 
     updateUser(editingUser.id, {
-      username: editFormData.username,
-      fullName: editFormData.fullName,
-      email: editFormData.email,
-      phone: editFormData.phone,
+      username: editFormData.username.trim(),
+      fullName: editFormData.fullName.trim(),
+      email: editFormData.email.trim(),
+      phone: editFormData.phone.trim(),
       role: editFormData.role,
       status: editFormData.status,
     });
@@ -132,31 +137,34 @@ export const AccountManagement: React.FC = () => {
 
   const handleCreate = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newUser.username || !newUser.fullName || !newUser.email) {
-      alert('Vui lòng điền đủ thông tin bắt buộc.');
+    setFormError('');
+    if (!newUser.username.trim() || !newUser.fullName.trim() || !newUser.email.trim()) {
+      setFormError('Vui lòng điền đủ thông tin bắt buộc.');
       return;
     }
 
+    const isAdminLevel = newUser.role === 'super_admin' || newUser.role === 'admin';
     const defaultPerms: UserPermissions = {
-      canManageUsers: newUser.role === 'admin',
-      canManageAcademicYears: newUser.role === 'admin',
-      canManageClasses: newUser.role === 'admin',
-      canManageStudents: newUser.role === 'admin',
-      canManageTeachers: newUser.role === 'admin',
-      canManageQuestionBank: newUser.role === 'admin' || newUser.role === 'teacher',
-      canCreateExams: newUser.role === 'admin' || newUser.role === 'teacher',
+      canManageUsers: isAdminLevel,
+      canManageAcademicYears: isAdminLevel,
+      canManageClasses: isAdminLevel,
+      canManageStudents: isAdminLevel,
+      canManageTeachers: isAdminLevel,
+      canManageQuestionBank: isAdminLevel || newUser.role === 'teacher',
+      canCreateExams: isAdminLevel || newUser.role === 'teacher',
       canProctorExams: newUser.role !== 'student',
       canViewReports: newUser.role !== 'student',
-      canExportData: newUser.role === 'admin' || newUser.role === 'teacher',
-      canBackupRestore: newUser.role === 'admin',
+      canExportData: isAdminLevel || newUser.role === 'teacher',
+      canBackupRestore: isAdminLevel,
     };
 
     addUser({
-      username: newUser.username,
-      fullName: newUser.fullName,
-      email: newUser.email,
-      phone: newUser.phone,
+      username: newUser.username.trim(),
+      fullName: newUser.fullName.trim(),
+      email: newUser.email.trim(),
+      phone: newUser.phone.trim(),
       role: newUser.role,
+      isSuperAdmin: newUser.role === 'super_admin',
       status: 'active',
       permissions: defaultPerms,
     });
@@ -167,12 +175,14 @@ export const AccountManagement: React.FC = () => {
 
   const roleBadge = (role: UserRole) => {
     switch (role) {
+      case 'super_admin':
+        return <span className="px-2.5 py-1 text-xs font-semibold rounded-full bg-amber-100 text-amber-900 border border-amber-300">👑 Super Admin</span>;
       case 'admin':
-        return <span className="px-2.5 py-1 text-xs font-semibold rounded-full bg-red-100 text-red-800 border border-red-200">👑 Quản trị viên</span>;
+        return <span className="px-2.5 py-1 text-xs font-semibold rounded-full bg-red-100 text-red-800 border border-red-200">🛡️ Quản trị viên</span>;
       case 'teacher':
         return <span className="px-2.5 py-1 text-xs font-semibold rounded-full bg-indigo-100 text-indigo-800 border border-indigo-200">🎓 Giáo viên</span>;
       case 'proctor':
-        return <span className="px-2.5 py-1 text-xs font-semibold rounded-full bg-amber-100 text-amber-800 border border-amber-200">🛡️ Giám thị</span>;
+        return <span className="px-2.5 py-1 text-xs font-semibold rounded-full bg-sky-100 text-sky-800 border border-sky-200">👁️ Giám thị</span>;
       case 'student':
         return <span className="px-2.5 py-1 text-xs font-semibold rounded-full bg-emerald-100 text-emerald-800 border border-emerald-200">🎒 Học sinh</span>;
     }
@@ -222,6 +232,7 @@ export const AccountManagement: React.FC = () => {
             className="text-sm bg-white border border-slate-200 rounded-lg px-3 py-2 text-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500"
           >
             <option value="all">Tất cả vai trò</option>
+            <option value="super_admin">Super Admin (Tối cao)</option>
             <option value="admin">Quản trị viên (Admin)</option>
             <option value="teacher">Giáo viên</option>
             <option value="proctor">Cán bộ giám thị</option>
@@ -282,7 +293,7 @@ export const AccountManagement: React.FC = () => {
             <tbody className="divide-y divide-slate-100">
               {filteredUsers.map((u) => {
                 const isSelected = selectedUserIds.includes(u.id);
-                const isPrimaryAdmin = u.username === 'admin';
+                const isPrimaryAdmin = u.username === 'admin' || u.role === 'super_admin' || !!u.isSuperAdmin;
 
                 return (
                   <tr
@@ -406,6 +417,13 @@ export const AccountManagement: React.FC = () => {
               </button>
             </div>
 
+            {formError && (
+              <div className="mb-4 p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-700 flex items-center gap-2">
+                <AlertTriangle className="w-4 h-4 shrink-0 text-rose-600" />
+                <span>{formError}</span>
+              </div>
+            )}
+
             <form onSubmit={handleSaveEdit} className="space-y-4">
               <div>
                 <label className="block text-xs font-semibold uppercase tracking-wider text-slate-600 mb-1">
@@ -466,9 +484,11 @@ export const AccountManagement: React.FC = () => {
                   </label>
                   <select
                     value={editFormData.role}
+                    disabled={editingUser.role === 'super_admin' || editingUser.username === 'admin'}
                     onChange={(e) => setEditFormData({ ...editFormData, role: e.target.value as UserRole })}
-                    className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500"
+                    className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 disabled:bg-slate-100"
                   >
+                    <option value="super_admin">Super Admin (Tối cao)</option>
                     <option value="admin">Quản trị viên (Admin)</option>
                     <option value="teacher">Giáo viên</option>
                     <option value="proctor">Cán bộ giám thị</option>
@@ -519,6 +539,12 @@ export const AccountManagement: React.FC = () => {
               <UserPlus className="w-5 h-5 text-indigo-600" />
               Thêm tài khoản người dùng mới
             </h3>
+            {formError && (
+              <div className="mb-4 p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-700 flex items-center gap-2">
+                <AlertTriangle className="w-4 h-4 shrink-0 text-rose-600" />
+                <span>{formError}</span>
+              </div>
+            )}
             <form onSubmit={handleCreate} className="space-y-4">
               <div>
                 <label className="block text-xs font-semibold uppercase tracking-wider text-slate-600 mb-1">
@@ -588,7 +614,7 @@ export const AccountManagement: React.FC = () => {
                   <option value="teacher">Giáo viên</option>
                   <option value="proctor">Cán bộ coi thi (Giám thị)</option>
                   <option value="student">Học sinh</option>
-                  <option value="admin">Quản trị viên (SuperAdmin)</option>
+                  <option value="admin">Quản trị viên (Admin)</option>
                 </select>
               </div>
 

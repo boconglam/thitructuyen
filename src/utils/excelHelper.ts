@@ -118,6 +118,29 @@ export function downloadQuestionTemplate() {
   exportToExcel(sampleData, 'Mau_Nhap_Ngan_Hang_Cau_Hoi_TDC3HTP', 'NganHangCauHoi');
 }
 
+// Download Sample Template for Classes
+export function downloadClassTemplate() {
+  const sampleData = [
+    {
+      'Tên lớp': '12A3',
+      'Khối': 12,
+      'Phòng học': 'Phòng 305 - Khu A',
+      'Sĩ số': 40,
+      'Sĩ số chốt': 40,
+      'GVCN': 'Trần Thị Mai',
+    },
+    {
+      'Tên lớp': '11A2',
+      'Khối': 11,
+      'Phòng học': 'Phòng 202 - Khu B',
+      'Sĩ số': 38,
+      'Sĩ số chốt': 38,
+      'GVCN': 'Lê Văn Nam',
+    },
+  ];
+  exportToExcel(sampleData, 'Mau_Nhap_Danh_Sach_Lop_TDC3HTP', 'DanhSachLop');
+}
+
 // Parse an uploaded Excel file to Array of JSON objects
 export async function parseExcelFile(file: File): Promise<any[]> {
   return new Promise((resolve, reject) => {

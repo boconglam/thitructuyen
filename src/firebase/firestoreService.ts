@@ -17,16 +17,32 @@ export async function uploadStateToFirebase(state: {
   exams?: any[];
   attempts?: any[];
   auditLogs?: any[];
+  rankingRules?: any;
+  publishedRankings?: any[];
 }) {
   const syncTimestamp = new Date().toISOString();
   try {
     // 1. Sync system metadata snapshot
     await setDoc(doc(db, 'system', 'metadata'), {
       updatedAt: syncTimestamp,
-      version: '1.0.0',
-      syncedBy: 'admin',
+      version: '2.0.0',
+      syncedBy: 'boconglam@gmail.com',
       database: 'wise-compiler-761jg',
     });
+
+    if (state.rankingRules) {
+      await setDoc(doc(db, 'system', 'rankingRules'), {
+        ...state.rankingRules,
+        _syncedAt: syncTimestamp,
+      });
+    }
+
+    if (state.publishedRankings) {
+      await setDoc(doc(db, 'system', 'publishedRankings'), {
+        snapshots: state.publishedRankings,
+        _syncedAt: syncTimestamp,
+      });
+    }
 
     // 2. Sync main collections
     const collectionsToSync: Array<{ name: string; items?: any[] }> = [

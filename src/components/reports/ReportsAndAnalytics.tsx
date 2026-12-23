@@ -32,6 +32,8 @@ import {
   X,
 } from 'lucide-react';
 import { exportToExcel } from '../../utils/excelHelper';
+import { OfficialRankingBoard } from './OfficialRankingBoard';
+import { calculateContestRankings } from '../../utils/rankingEngine';
 
 type ReportTab = 'realtime' | 'individual' | 'classes' | 'rankings' | 'analytics';
 
@@ -41,12 +43,16 @@ export const ReportsAndAnalytics: React.FC = () => {
     attempts,
     questions,
     classes,
-    classRankings,
     students,
+    rankingRules,
+    latestPublishedRanking,
     toggleLockExamResults,
     currentAcademicYear,
     currentUser,
   } = useApp();
+
+  const canManageAdminReports =
+    currentUser?.role === 'super_admin' || currentUser?.role === 'admin';
 
   const [selectedExamId, setSelectedExamId] = useState<string>(exams[0]?.id || '');
   const [reportTab, setReportTab] = useState<ReportTab>('realtime');
@@ -104,8 +110,20 @@ export const ReportsAndAnalytics: React.FC = () => {
     return matchesSearch && matchesClass && matchesStatus;
   });
 
-  // Ranked individual attempts (sorted by score descending)
+  // Ranked individual attempts (sorted by score descending, shorter time breaks ties)
   const rankedAttempts = [...examAttempts].sort((a, b) => b.score - a.score);
+
+  // Computed collective ranking for PDF report summary
+  const pdfCollectiveRankings = selectedExam
+    ? calculateContestRankings({
+        examIds: [selectedExam.id],
+        exams,
+        attempts,
+        classes,
+        students,
+        rules: rankingRules,
+      }).classRankings
+    : [];
 
   // Class-level statistics calculation
   const classStatistics = assignedClasses.map((cls) => {
@@ -221,7 +239,7 @@ export const ReportsAndAnalytics: React.FC = () => {
               Báo Cáo Kết Quả, Bảng Xếp Hạng & Khóa Hội Thi
             </h2>
             <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200">
-              Quản trị viên
+              {canManageAdminReports ? 'Ban Tổ Chức / Quản trị viên' : 'Giáo viên'}
             </span>
           </div>
           <p className="text-xs text-slate-500 mt-1">
@@ -243,29 +261,31 @@ export const ReportsAndAnalytics: React.FC = () => {
             ))}
           </select>
 
-          {/* Lock / Unlock Results Button */}
-          <button
-            type="button"
-            onClick={() => toggleLockExamResults(selectedExam.id)}
-            className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold transition-all shadow-xs cursor-pointer border ${
-              selectedExam?.isResultsLocked
-                ? 'bg-slate-800 hover:bg-slate-700 text-white border-slate-700'
-                : 'bg-rose-600 hover:bg-rose-700 text-white border-rose-600'
-            }`}
-            title={selectedExam?.isResultsLocked ? 'Mở khóa để hiệu chỉnh kết quả' : 'Khóa sổ kết quả sau khi kết thúc hội thi'}
-          >
-            {selectedExam?.isResultsLocked ? (
-              <>
-                <Unlock className="w-3.5 h-3.5" />
-                <span>Mở Khóa Kết Quả</span>
-              </>
-            ) : (
-              <>
-                <Lock className="w-3.5 h-3.5" />
-                <span>Khóa Kết Quả Hội Thi</span>
-              </>
-            )}
-          </button>
+          {/* Lock / Unlock Results Button (Admin / Super Admin only) */}
+          {canManageAdminReports && selectedExam && (
+            <button
+              type="button"
+              onClick={() => toggleLockExamResults(selectedExam.id)}
+              className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold transition-all shadow-xs cursor-pointer border ${
+                selectedExam?.isResultsLocked
+                  ? 'bg-slate-800 hover:bg-slate-700 text-white border-slate-700'
+                  : 'bg-rose-600 hover:bg-rose-700 text-white border-rose-600'
+              }`}
+              title={selectedExam?.isResultsLocked ? 'Mở khóa để hiệu chỉnh kết quả' : 'Khóa sổ kết quả sau khi kết thúc hội thi'}
+            >
+              {selectedExam?.isResultsLocked ? (
+                <>
+                  <Unlock className="w-3.5 h-3.5" />
+                  <span>Mở Khóa Kết Quả</span>
+                </>
+              ) : (
+                <>
+                  <Lock className="w-3.5 h-3.5" />
+                  <span>Khóa Kết Quả Hội Thi</span>
+                </>
+              )}
+            </button>
+          )}
 
           {/* Export Excel Button */}
           <button
@@ -757,96 +777,7 @@ export const ReportsAndAnalytics: React.FC = () => {
 
       {/* ==================== TAB 4: BẢNG XẾP HẠNG & VINH DANH ==================== */}
       {reportTab === 'rankings' && (
-        <div className="space-y-6">
-          {/* Top 3 Podium Cards */}
-          <div className="bg-gradient-to-r from-amber-600 via-amber-700 to-slate-900 rounded-3xl p-6 sm:p-8 text-white shadow-xl relative overflow-hidden">
-            <div className="text-center max-w-xl mx-auto mb-6">
-              <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/20 text-amber-200 text-xs font-semibold mb-2">
-                <Trophy className="w-4 h-4 text-amber-300" />
-                Vinh Danh Thí Sinh Điểm Cao Nhất Hội Thi
-              </div>
-              <h3 className="text-2xl font-black">Bảng Vàng Khảo Thí Xuất Sắc</h3>
-              <p className="text-xs text-amber-100 mt-1">
-                Kỳ thi: {selectedExam.title} • {currentAcademicYear.name}
-              </p>
-            </div>
-
-            {/* Top 3 Cards */}
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-              {rankedAttempts.slice(0, 3).map((top, idx) => (
-                <div
-                  key={top.id}
-                  className={`bg-white/10 backdrop-blur-md rounded-2xl p-5 border text-center transition-all ${
-                    idx === 0
-                      ? 'border-amber-400 bg-amber-500/20 shadow-lg scale-105'
-                      : idx === 1
-                      ? 'border-slate-300'
-                      : 'border-amber-700'
-                  }`}
-                >
-                  <div className="w-12 h-12 rounded-2xl mx-auto flex items-center justify-center font-black text-xl mb-3 shadow-md bg-white text-slate-900">
-                    {idx === 0 ? '🥇' : idx === 1 ? '🥈' : '🥉'}
-                  </div>
-                  <h4 className="font-extrabold text-base text-white">{top.studentName}</h4>
-                  <p className="text-xs text-amber-200 font-mono mt-0.5">
-                    {top.studentCode} • Lớp {top.className}
-                  </p>
-                  <div className="mt-3 p-2.5 rounded-xl bg-black/20 inline-block min-w-32">
-                    <span className="text-2xl font-black text-amber-300">{top.score.toFixed(1)}</span>
-                    <span className="text-[11px] text-slate-300 block">Điểm chung cuộc</span>
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
-
-          {/* Top 10 Detailed Leaderboard Table */}
-          <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-xs">
-            <div className="p-4 border-b border-slate-100 flex items-center justify-between">
-              <h3 className="font-bold text-slate-900 text-sm">
-                Top 10 Thí Sinh Đạt Thành Tích Cao Nhất Toàn Trường
-              </h3>
-              <span className="text-xs text-slate-400">Xếp hạng theo điểm & thời gian hoàn thành</span>
-            </div>
-
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs text-slate-600">
-                <thead className="bg-slate-50 uppercase font-semibold text-slate-500 border-b border-slate-200">
-                  <tr>
-                    <th className="py-3 px-4">Thứ tự</th>
-                    <th className="py-3 px-4">Mã thí sinh</th>
-                    <th className="py-3 px-4">Họ và tên</th>
-                    <th className="py-3 px-4">Lớp</th>
-                    <th className="py-3 px-4">Điểm số</th>
-                    <th className="py-3 px-4">Danh hiệu</th>
-                    <th className="py-3 px-4 text-right">Thời gian hoàn thành</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {rankedAttempts.slice(0, 10).map((cand, idx) => (
-                    <tr key={cand.id} className="hover:bg-slate-50/80">
-                      <td className="py-3 px-4 font-black">
-                        {idx === 0 ? '🏆 Hạng 1' : idx === 1 ? '🥈 Hạng 2' : idx === 2 ? '🥉 Hạng 3' : `#${idx + 1}`}
-                      </td>
-                      <td className="py-3 px-4 font-mono font-bold text-indigo-700">{cand.studentCode}</td>
-                      <td className="py-3 px-4 font-bold text-slate-800">{cand.studentName}</td>
-                      <td className="py-3 px-4 font-semibold text-slate-600">{cand.className}</td>
-                      <td className="py-3 px-4 font-black text-indigo-600 text-sm">{cand.score.toFixed(1)} đ</td>
-                      <td className="py-3 px-4">
-                        <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-200">
-                          {getRankTitle(cand.score)}
-                        </span>
-                      </td>
-                      <td className="py-3 px-4 text-right font-mono text-slate-400">
-                        {cand.submitTime ? new Date(cand.submitTime).toLocaleTimeString('vi-VN') : '---'}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        </div>
+        <OfficialRankingBoard defaultExamId={selectedExamId} />
       )}
 
       {/* ==================== TAB 5: PHỔ ĐIỂM & ĐỘ KHÓ CÂU HỎI ==================== */}
@@ -1117,10 +1048,46 @@ export const ReportsAndAnalytics: React.FC = () => {
                 </div>
               </div>
 
+              {/* Table of Collective Class Rankings */}
+              <div>
+                <h4 className="text-xs font-bold uppercase tracking-wider mb-2 text-slate-700">
+                  I. Kết Quả Xếp Hạng Tập Thể Lớp ({latestPublishedRanking ? `Đã công bố ${latestPublishedRanking.publishedAt}` : 'Dự kiến theo điều lệ'})
+                </h4>
+                <table className="w-full text-left text-xs border border-slate-300">
+                  <thead className="bg-slate-100 font-bold border-b border-slate-300">
+                    <tr>
+                      <th className="py-2 px-2.5 border-r border-slate-300">Hạng / Giải</th>
+                      <th className="py-2 px-2.5 border-r border-slate-300">Lớp</th>
+                      <th className="py-2 px-2.5 border-r border-slate-300">Tham gia</th>
+                      <th className="py-2 px-2.5 border-r border-slate-300">LT Bình quân</th>
+                      <th className="py-2 px-2.5 border-r border-slate-300">Thưởng</th>
+                      <th className="py-2 px-2.5">Tổng hợp (/110)</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-200">
+                    {pdfCollectiveRankings.map((cls) => (
+                      <tr key={cls.classId}>
+                        <td className="py-1.5 px-2.5 border-r border-slate-300 font-bold">
+                          {cls.rank ? `Hạng ${cls.rank}` : 'Không đủ ĐK'}
+                          {cls.awardTitle ? ` - ${cls.awardTitle}` : ''}
+                        </td>
+                        <td className="py-1.5 px-2.5 border-r border-slate-300 font-bold">Lớp {cls.className}</td>
+                        <td className="py-1.5 px-2.5 border-r border-slate-300">
+                          {cls.validParticipantCount}/{cls.fixedStudentCount} ({cls.participationRate}%)
+                        </td>
+                        <td className="py-1.5 px-2.5 border-r border-slate-300">{cls.theoreticalAverageScore}</td>
+                        <td className="py-1.5 px-2.5 border-r border-slate-300">+{cls.participationBonus}đ</td>
+                        <td className="py-1.5 px-2.5 font-bold text-indigo-700">{cls.compositeScore}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+
               {/* Table of Top Candidates */}
               <div>
                 <h4 className="text-xs font-bold uppercase tracking-wider mb-2 text-slate-700">
-                  I. Danh Sách Thí Sinh Đạt Thành Tích Xuất Sắc Nhất
+                  II. Danh Sách Thí Sinh Đạt Thành Tích Xuất Sắc Nhất
                 </h4>
                 <table className="w-full text-left text-xs border border-slate-300">
                   <thead className="bg-slate-100 font-bold border-b border-slate-300">

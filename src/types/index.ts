@@ -1,4 +1,4 @@
-export type UserRole = 'admin' | 'teacher' | 'student' | 'proctor';
+export type UserRole = 'super_admin' | 'admin' | 'teacher' | 'student' | 'proctor';
 
 export interface UserPermissions {
   canManageUsers: boolean;
@@ -21,6 +21,7 @@ export interface User {
   email: string;
   phone?: string;
   role: UserRole;
+  isSuperAdmin?: boolean;
   status: 'active' | 'locked';
   avatar?: string;
   createdAt: string;
@@ -56,6 +57,7 @@ export interface SchoolClass {
   homeroomTeacherName?: string;
   room?: string;
   studentCount: number;
+  lockedStudentCount?: number; // Sĩ số thực tế được chốt làm mẫu số cố định trong kỳ thi
   isLocked?: boolean; // Khóa danh sách lớp - không cho sửa đổi danh sách học sinh khi đã chốt
 }
 
@@ -149,6 +151,8 @@ export interface Exam {
   isResultsLocked?: boolean; // Khóa kết quả sau khi kết thúc hội thi
   resultsLockedAt?: string;
   resultsLockedBy?: string;
+  isResultsPublished?: boolean; // Ban tổ chức đã công bố đáp án/điểm/bảng xếp hạng chính thức chưa
+  resultsPublishedAt?: string;
 }
 
 export interface ViolationEvent {
@@ -255,3 +259,85 @@ export interface MoodleSyncConfig {
   lastSyncTime?: string;
   status: 'connected' | 'disconnected' | 'syncing' | 'error';
 }
+
+export type TieBreakerCriterion =
+  | 'theoretical_avg'
+  | 'participation_rate'
+  | 'avg_individual_rank'
+  | 'avg_completion_time';
+
+export interface BonusBracket {
+  id: string;
+  minRate: number;
+  maxRate: number;
+  includeMax: boolean;
+  points: number;
+  label: string;
+}
+
+export interface PrizeConfig {
+  rank: 1 | 2 | 3;
+  title: string;
+  count: number;
+  rewardValue: string;
+}
+
+export interface RankingRuleConfig {
+  minParticipationRate: number; // Default: 75 (strictly > 75% unless minParticipationStrictGreater is false)
+  minParticipationStrictGreater: boolean;
+  theoreticalMaxScale: number; // Default: 100 (so composite max = 100 + 10 = 110)
+  bonusBrackets: BonusBracket[];
+  tieBreakerOrder: TieBreakerCriterion[];
+  prizes: PrizeConfig[];
+}
+
+export interface IndividualRankEntry {
+  rank: number;
+  studentId: string;
+  studentCode: string;
+  studentName: string;
+  classId?: string;
+  className: string;
+  validExamCount: number;
+  totalRawScore: number;
+  totalPossibleScore: number;
+  convertedScore100: number; // Điểm quy đổi bình quân trên thang 100
+  totalDurationSeconds: number;
+  avgDurationSeconds: number;
+}
+
+export interface ClassRankResult {
+  classId: string;
+  className: string;
+  grade: number;
+  homeroomTeacherName?: string;
+  fixedStudentCount: number; // Sĩ số chốt (mẫu số cố định)
+  validParticipantCount: number; // Số HS có bài thi hợp lệ
+  participationRate: number; // %
+  isEligible: boolean;
+  ineligibleReason?: string;
+  totalClassScore: number; // Tổng điểm quy đổi (hoặc tổng điểm bài thi) của các HS hợp lệ trong lớp
+  theoreticalAverageScore: number; // Điểm lý thuyết bình quân (thang 100)
+  participationBonus: number; // Điểm thưởng tỷ lệ tham gia (0..10)
+  compositeScore: number; // Điểm tổng hợp = Điểm LT bình quân + Điểm thưởng (max 110)
+  averageIndividualRank: number; // Thứ hạng bình quân cá nhân toàn cuộc thi
+  averageCompletionSeconds: number; // Thời gian làm bài bình quân (giây)
+  rank: number | null; // null if not eligible
+  awardTitle?: string | null;
+  awardValue?: string | null;
+  tieBreakNote?: string;
+}
+
+export interface PublishedRankingSnapshot {
+  id: string;
+  title: string;
+  examIds: string[];
+  examTitles: string[];
+  publishedAt: string;
+  publishedBy: string;
+  rulesSnapshot: RankingRuleConfig;
+  individualRankings: IndividualRankEntry[];
+  classRankings: ClassRankResult[];
+  isActive: boolean;
+}
+

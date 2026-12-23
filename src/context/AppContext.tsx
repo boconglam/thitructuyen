@@ -18,6 +18,8 @@ import {
   AuditAction,
   AuditModule,
   UserPermissions,
+  RankingRuleConfig,
+  PublishedRankingSnapshot,
 } from '../types';
 import {
   initialUsers,
@@ -32,13 +34,29 @@ import {
   initialStudyTopics,
   initialClassRankings,
   initialMoodleConfig,
+  initialRankingRules,
+  initialPublishedRankings,
 } from '../data/initialData';
+import { calculateContestRankings } from '../utils/rankingEngine';
 import { uploadStateToFirebase } from '../firebase/firestoreService';
 import { testFirestoreConnection } from '../firebase/firebase';
+
+export const SUPER_ADMIN_EMAIL = 'boconglam@gmail.com';
+
+export function checkIsSuperAdmin(user: User | null | undefined): boolean {
+  if (!user) return false;
+  return (
+    user.role === 'super_admin' ||
+    Boolean(user.isSuperAdmin) ||
+    user.email.toLowerCase() === SUPER_ADMIN_EMAIL
+  );
+}
 
 interface AppContextType {
   // Current session & role
   currentUser: User | null;
+  authenticatedSuperAdmin: User | null;
+  isSuperAdminSession: boolean;
   currentRole: UserRole;
   isLoggedIn: boolean;
   setCurrentRole: (role: UserRole) => void;
@@ -59,6 +77,9 @@ interface AppContextType {
   addClass: (cls: Omit<SchoolClass, 'id'>) => void;
   updateClass: (id: string, updates: Partial<SchoolClass>) => void;
   deleteClass: (id: string) => void;
+  bulkUpdateClasses: (classIds: string[], updates: Partial<SchoolClass>) => void;
+  bulkDeleteClasses: (classIds: string[]) => void;
+  bulkAddClasses: (newClasses: Omit<SchoolClass, 'id'>[]) => void;
   toggleClassLock: (id: string) => void;
 
   // Teachers
@@ -73,6 +94,7 @@ interface AppContextType {
   addStudent: (student: Omit<Student, 'id'>) => void;
   updateStudent: (id: string, updates: Partial<Student>) => void;
   deleteStudent: (id: string) => void;
+  bulkUpdateStudents: (studentIds: string[], updates: Partial<Student>) => void;
   bulkDeleteStudents: (studentIds: string[]) => void;
   bulkAddStudents: (students: Omit<Student, 'id'>[]) => void;
   isStudentCodeUnique: (code: string, excludeId?: string) => boolean;
@@ -130,6 +152,17 @@ interface AppContextType {
   // Topics & Rankings
   studyTopics: StudyTopic[];
   classRankings: ClassRanking[];
+  rankingRules: RankingRuleConfig;
+  updateRankingRules: (rules: RankingRuleConfig) => void;
+  publishedRankings: PublishedRankingSnapshot[];
+  latestPublishedRanking: PublishedRankingSnapshot | null;
+  publishOfficialRankings: (
+    examIds: string[],
+    customTitle?: string,
+    overrideRules?: RankingRuleConfig
+  ) => PublishedRankingSnapshot;
+  unpublishRankingSnapshot: (snapshotId: string) => void;
+  isExamResultsPublished: (examId: string) => boolean;
 
   // Moodle Sync
   moodleConfig: MoodleSyncConfig;
@@ -152,16 +185,34 @@ const AppContext = createContext<AppContextType | undefined>(undefined);
 const STORAGE_KEY = 'TDC3HTP_ONLINE_EXAM_PORTAL_STATE_V1';
 
 export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
-  // Load state from localStorage or initialize with initialData
+  // Load state from localStorage or initialize with initialData (and migrate usr-admin-1 -> Super Admin boconglam@gmail.com)
   const [users, setUsers] = useState<User[]>(() => {
     const saved = localStorage.getItem(`${STORAGE_KEY}_users`);
-    return saved ? JSON.parse(saved) : initialUsers;
+    if (!saved) return initialUsers;
+    try {
+      const parsed: User[] = JSON.parse(saved);
+      return parsed.map((u) =>
+        u.id === 'usr-admin-1' || u.username === 'admin'
+          ? {
+              ...u,
+              fullName: u.fullName === 'admin' ? 'Super Admin' : u.fullName,
+              email: SUPER_ADMIN_EMAIL,
+              role: 'super_admin' as UserRole,
+              isSuperAdmin: true,
+            }
+          : u
+      );
+    } catch {
+      return initialUsers;
+    }
   });
 
   // Default state: everyone is logged out
   const [currentRole, setCurrentRole] = useState<UserRole>('student');
   const [currentUser, setCurrentUser] = useState<User | null>(null);
+  const [authenticatedSuperAdmin, setAuthenticatedSuperAdmin] = useState<User | null>(null);
   const [isLoggedIn, setIsLoggedIn] = useState<boolean>(false);
+  const isSuperAdminSession = Boolean(isLoggedIn && checkIsSuperAdmin(authenticatedSuperAdmin));
 
   const [academicYears, setAcademicYears] = useState<AcademicYear[]>(() => {
     const saved = localStorage.getItem(`${STORAGE_KEY}_academicYears`);
@@ -218,6 +269,16 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     return saved ? JSON.parse(saved) : initialMoodleConfig;
   });
 
+  const [rankingRules, setRankingRules] = useState<RankingRuleConfig>(() => {
+    const saved = localStorage.getItem(`${STORAGE_KEY}_rankingRules`);
+    return saved ? JSON.parse(saved) : initialRankingRules;
+  });
+
+  const [publishedRankings, setPublishedRankings] = useState<PublishedRankingSnapshot[]>(() => {
+    const saved = localStorage.getItem(`${STORAGE_KEY}_publishedRankings`);
+    return saved ? JSON.parse(saved) : initialPublishedRankings;
+  });
+
   // Active Exam state for taking exam in real-time
   const [activeExam, setActiveExam] = useState<Exam | null>(null);
   const [activeAttempt, setActiveAttempt] = useState<ExamAttempt | null>(null);
@@ -246,6 +307,8 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         exams,
         attempts,
         auditLogs,
+        rankingRules,
+        publishedRankings,
       });
       if (res.success) {
         setFirebaseStatus('synced');
@@ -294,6 +357,12 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   useEffect(() => {
     localStorage.setItem(`${STORAGE_KEY}_moodleConfig`, JSON.stringify(moodleConfig));
   }, [moodleConfig]);
+  useEffect(() => {
+    localStorage.setItem(`${STORAGE_KEY}_rankingRules`, JSON.stringify(rankingRules));
+  }, [rankingRules]);
+  useEffect(() => {
+    localStorage.setItem(`${STORAGE_KEY}_publishedRankings`, JSON.stringify(publishedRankings));
+  }, [publishedRankings]);
 
   // Current Academic Year
   const currentAcademicYear = academicYears.find((y) => y.isCurrent) || academicYears[0];
@@ -329,34 +398,48 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     setAuditLogs((prev) => [newLog, ...prev]);
   };
 
-  // Switch role & current user
+  // Switch role & current user (Strictly gated to authenticated Super Admin testing mode)
   const handleSetCurrentRole = (role: UserRole) => {
+    if (!isLoggedIn || !isSuperAdminSession) return;
     setCurrentRole(role);
-    if (isLoggedIn) {
-      const targetUser =
-        users.find((u) => u.role === role && u.status === 'active') ||
-        users.find((u) => u.role === role) ||
-        users[0];
-      setCurrentUser(targetUser);
-      logAction('LOGIN', 'USER', `Chuyển sang vai trò: ${role.toUpperCase()} (${targetUser.fullName})`);
+    if (role === 'super_admin' && authenticatedSuperAdmin) {
+      setCurrentUser(authenticatedSuperAdmin);
+      logAction('LOGIN', 'USER', `Super Admin trở về chế độ Quản trị Tối cao (${authenticatedSuperAdmin.email})`);
+      return;
     }
+    const targetUser =
+      users.find((u) => u.role === role && u.status === 'active') ||
+      users.find((u) => u.role === role) ||
+      authenticatedSuperAdmin ||
+      users[0];
+    setCurrentUser(targetUser);
+    logAction('LOGIN', 'USER', `Super Admin kiểm thử hệ thống với vai trò: ${role.toUpperCase()} (${targetUser.fullName})`);
   };
 
   const switchUser = (userId: string) => {
+    if (!isLoggedIn || !isSuperAdminSession) return;
     const u = users.find((x) => x.id === userId);
     if (u) {
       setCurrentUser(u);
       setCurrentRole(u.role);
       setIsLoggedIn(true);
-      logAction('LOGIN', 'USER', `Chuyển đăng nhập sang tài khoản: ${u.fullName} (${u.role.toUpperCase()})`);
+      logAction('LOGIN', 'USER', `Super Admin chuyển kiểm thử tài khoản: ${u.fullName} (${u.role.toUpperCase()})`);
     }
   };
 
   const login = (username: string, _password?: string) => {
     const clean = username.trim().toLowerCase();
-    const user = users.find(
+    let user = users.find(
       (u) => u.username.toLowerCase() === clean || u.email.toLowerCase() === clean
     );
+
+    if (!user) {
+      // Allow student lookup by studentCode -> linked user
+      const matchedStu = students.find((s) => s.studentCode.toLowerCase() === clean);
+      if (matchedStu) {
+        user = users.find((u) => u.studentId === matchedStu.id);
+      }
+    }
 
     if (!user) {
       return { success: false, message: 'Tên đăng nhập hoặc email không tồn tại trong hệ thống!' };
@@ -371,9 +454,10 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       lastLogin: new Date().toISOString().replace('T', ' ').substring(0, 16),
     };
 
-    setUsers((prev) => prev.map((u) => (u.id === user.id ? updatedUser : u)));
+    setUsers((prev) => prev.map((u) => (u.id === user!.id ? updatedUser : u)));
     setCurrentUser(updatedUser);
     setCurrentRole(updatedUser.role);
+    setAuthenticatedSuperAdmin(checkIsSuperAdmin(updatedUser) ? updatedUser : null);
     setIsLoggedIn(true);
 
     logAction('LOGIN', 'USER', `Đăng nhập thành công với vai trò: ${updatedUser.role.toUpperCase()} (${updatedUser.fullName})`);
@@ -381,26 +465,19 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   };
 
   const loginAsRole = (role: UserRole) => {
-    const user =
-      users.find((u) => u.role === role && u.status === 'active') ||
-      users.find((u) => u.role === role);
-    if (user) {
-      const updatedUser: User = {
-        ...user,
-        lastLogin: new Date().toISOString().replace('T', ' ').substring(0, 16),
-      };
-      setUsers((prev) => prev.map((u) => (u.id === user.id ? updatedUser : u)));
-      setCurrentUser(updatedUser);
-      setCurrentRole(role);
-      setIsLoggedIn(true);
-      logAction('LOGIN', 'USER', `Đăng nhập nhanh với vai trò: ${role.toUpperCase()} (${updatedUser.fullName})`);
+    // Only permitted when already authenticated as Super Admin
+    if (!isLoggedIn || !isSuperAdminSession) {
+      return;
     }
+    handleSetCurrentRole(role);
   };
 
   const logout = () => {
     const prevName = currentUser ? currentUser.fullName : 'Tài khoản';
     logAction('LOGOUT', 'USER', `Đăng xuất an toàn tài khoản [${prevName}] khỏi hệ thống.`);
     setCurrentUser(null);
+    setAuthenticatedSuperAdmin(null);
+    setCurrentRole('student');
     setIsLoggedIn(false);
     setActiveExam(null);
     setActiveAttempt(null);
@@ -447,6 +524,28 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     const target = classes.find((c) => c.id === id);
     setClasses((prev) => prev.filter((c) => c.id !== id));
     logAction('DELETE', 'CLASS', `Xóa lớp học: ${target?.name || id}`);
+  };
+
+  const bulkUpdateClasses = (classIds: string[], updates: Partial<SchoolClass>) => {
+    if (!classIds.length) return;
+    setClasses((prev) => prev.map((c) => (classIds.includes(c.id) ? { ...c, ...updates } : c)));
+    logAction('UPDATE', 'CLASS', `Cập nhật hàng loạt ${classIds.length} lớp học.`);
+  };
+
+  const bulkDeleteClasses = (classIds: string[]) => {
+    if (!classIds.length) return;
+    setClasses((prev) => prev.filter((c) => !classIds.includes(c.id)));
+    logAction('DELETE', 'CLASS', `Xóa hàng loạt ${classIds.length} lớp học.`);
+  };
+
+  const bulkAddClasses = (newClasses: Omit<SchoolClass, 'id'>[]) => {
+    if (!newClasses.length) return;
+    const items: SchoolClass[] = newClasses.map((c, idx) => ({
+      ...c,
+      id: `cls-imp-${Date.now()}-${idx}`,
+    }));
+    setClasses((prev) => [...prev, ...items]);
+    logAction('IMPORT', 'CLASS', `Nhập hàng loạt ${items.length} lớp học từ Excel.`);
   };
 
   const toggleClassLock = (id: string) => {
@@ -512,6 +611,12 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     const target = students.find((s) => s.id === id);
     setStudents((prev) => prev.filter((s) => s.id !== id));
     logAction('DELETE', 'STUDENT', `Xóa học sinh: ${target?.fullName || id}`);
+  };
+
+  const bulkUpdateStudents = (studentIds: string[], updates: Partial<Student>) => {
+    if (!studentIds.length) return;
+    setStudents((prev) => prev.map((s) => (studentIds.includes(s.id) ? { ...s, ...updates } : s)));
+    logAction('UPDATE', 'STUDENT', `Chỉnh sửa hàng loạt ${studentIds.length} hồ sơ học sinh.`);
   };
 
   const bulkDeleteStudents = (studentIds: string[]) => {
@@ -985,13 +1090,113 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     );
   };
 
+  // Official Rankings & Rules Management
+  const updateRankingRules = (rules: RankingRuleConfig) => {
+    setRankingRules(rules);
+    logAction('UPDATE', 'EXAM', 'Cập nhật điều lệ tính điểm và tiêu chí xếp hạng cuộc thi.');
+  };
+
+  const latestPublishedRanking =
+    publishedRankings.find((s) => s.isActive) || publishedRankings[0] || null;
+
+  const isExamResultsPublished = (examId: string): boolean => {
+    const ex = exams.find((e) => e.id === examId);
+    if (ex?.isResultsPublished) return true;
+    return publishedRankings.some((snap) => snap.isActive && snap.examIds.includes(examId));
+  };
+
+  const publishOfficialRankings = (
+    examIds: string[],
+    customTitle?: string,
+    overrideRules?: RankingRuleConfig
+  ): PublishedRankingSnapshot => {
+    const activeRules = overrideRules || rankingRules;
+    if (overrideRules) {
+      setRankingRules(overrideRules);
+    }
+    const selectedExamList = exams.filter((e) => examIds.includes(e.id));
+    const computed = calculateContestRankings({
+      examIds,
+      exams,
+      attempts,
+      classes,
+      students,
+      rules: activeRules,
+    });
+
+    const now = new Date();
+    const publishedAtStr = now.toLocaleString('vi-VN');
+    const title =
+      customTitle?.trim() ||
+      (selectedExamList.length === 1
+        ? `Bảng xếp hạng chính thức: ${selectedExamList[0].title}`
+        : `Bảng xếp hạng tổng hợp ${selectedExamList.length} cuộc thi`);
+
+    const snapshot: PublishedRankingSnapshot = {
+      id: `pub-${Date.now()}`,
+      title,
+      examIds,
+      examTitles: selectedExamList.map((e) => e.title),
+      publishedAt: publishedAtStr,
+      publishedBy: currentUser ? `${currentUser.fullName} (${currentUser.email})` : 'Ban tổ chức',
+      rulesSnapshot: JSON.parse(JSON.stringify(activeRules)),
+      individualRankings: computed.individualRankings,
+      classRankings: computed.classRankings,
+      isActive: true,
+    };
+
+    setPublishedRankings((prev) => [
+      snapshot,
+      ...prev.map((item) => ({ ...item, isActive: false })),
+    ]);
+
+    setExams((prev) =>
+      prev.map((e) =>
+        examIds.includes(e.id)
+          ? { ...e, isResultsPublished: true, resultsPublishedAt: publishedAtStr }
+          : e
+      )
+    );
+
+    logAction(
+      'UPDATE',
+      'EXAM',
+      `Công bố chính thức bảng xếp hạng [${title}] lúc ${publishedAtStr} (${computed.eligibleCount} lớp đủ điều kiện tranh giải).`
+    );
+
+    return snapshot;
+  };
+
+  const unpublishRankingSnapshot = (snapshotId: string) => {
+    const target = publishedRankings.find((p) => p.id === snapshotId);
+    const remaining = publishedRankings.map((p) =>
+      p.id === snapshotId ? { ...p, isActive: false } : p
+    );
+    setPublishedRankings(remaining);
+
+    if (target) {
+      setExams((prev) =>
+        prev.map((e) => {
+          if (!target.examIds.includes(e.id)) return e;
+          const stillPublished = remaining.some((s) => s.isActive && s.examIds.includes(e.id));
+          return {
+            ...e,
+            isResultsPublished: stillPublished,
+            resultsPublishedAt: stillPublished ? e.resultsPublishedAt : undefined,
+          };
+        })
+      );
+      logAction('UPDATE', 'EXAM', `Thu hồi công bố bảng xếp hạng: ${target.title}`, 'WARNING');
+    }
+  };
+
   // Backup & Restore
   const exportBackup = (customFilename?: string) => {
     const fullState = {
-      version: '1.0.0',
+      version: '2.0.0',
       exportedAt: new Date().toISOString(),
       exportedBy: currentUser ? currentUser.fullName : 'Hệ thống Quản trị',
-      system: 'CỔNG THI ĐUA TRỰC TUYẾN TDC3HTP',
+      system: 'CỔNG THI TRỰC TUYẾN TDC3HTP',
       data: {
         academicYears,
         classes,
@@ -1005,6 +1210,8 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         studyTopics,
         classRankings,
         moodleConfig,
+        rankingRules,
+        publishedRankings,
       },
     };
 
@@ -1048,6 +1255,8 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       if (data.studyTopics) setStudyTopics(data.studyTopics);
       if (data.classRankings) setClassRankings(data.classRankings);
       if (data.moodleConfig) setMoodleConfig(data.moodleConfig);
+      if (data.rankingRules) setRankingRules(data.rankingRules);
+      if (data.publishedRankings) setPublishedRankings(data.publishedRankings);
 
       logAction(
         'RESTORE',
@@ -1055,8 +1264,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         `Khôi phục thành công hệ thống từ bản sao lưu ngày: ${backupData.exportedAt || 'Không rõ'}`
       );
       return true;
-    } catch (err: any) {
-      alert('Khôi phục thất bại: ' + err.message);
+    } catch {
       return false;
     }
   };
@@ -1075,10 +1283,13 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     setStudyTopics(initialStudyTopics);
     setClassRankings(initialClassRankings);
     setMoodleConfig(initialMoodleConfig);
+    setRankingRules(initialRankingRules);
+    setPublishedRankings(initialPublishedRankings);
     setActiveExam(null);
     setActiveAttempt(null);
     setCurrentRole('student');
     setCurrentUser(null);
+    setAuthenticatedSuperAdmin(null);
     setIsLoggedIn(false);
     logAction('RESTORE', 'SYSTEM', 'Khôi phục hệ thống về dữ liệu mặc định ban đầu (Factory Reset).');
   };
@@ -1087,6 +1298,8 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     <AppContext.Provider
       value={{
         currentUser,
+        authenticatedSuperAdmin,
+        isSuperAdminSession,
         currentRole,
         isLoggedIn,
         setCurrentRole: handleSetCurrentRole,
@@ -1103,6 +1316,9 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         addClass,
         updateClass,
         deleteClass,
+        bulkUpdateClasses,
+        bulkDeleteClasses,
+        bulkAddClasses,
         toggleClassLock,
         teachers,
         addTeacher,
@@ -1113,6 +1329,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         addStudent,
         updateStudent,
         deleteStudent,
+        bulkUpdateStudents,
         bulkDeleteStudents,
         bulkAddStudents,
         isStudentCodeUnique,
@@ -1151,6 +1368,13 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         logAction,
         studyTopics,
         classRankings,
+        rankingRules,
+        updateRankingRules,
+        publishedRankings,
+        latestPublishedRanking,
+        publishOfficialRankings,
+        unpublishRankingSnapshot,
+        isExamResultsPublished,
         moodleConfig,
         updateMoodleConfig,
         triggerMoodleSync,
