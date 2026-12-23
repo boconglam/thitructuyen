@@ -72,6 +72,7 @@ export const LoginPage: React.FC = () => {
   const [errorMsg, setErrorMsg] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
   const [isGoogleAuthenticating, setIsGoogleAuthenticating] = useState(false);
+  const [isLoggingIn, setIsLoggingIn] = useState(false);
   const [showRulesModal, setShowRulesModal] = useState(false);
 
   // Teacher Self-Registration form state
@@ -170,16 +171,21 @@ export const LoginPage: React.FC = () => {
       return;
     }
 
-    const res = login(cleanIdentifier, password);
-    if (res.requiresGoogleAuth) {
-      await handleGoogleEmailLogin(cleanIdentifier.includes('@') ? cleanIdentifier : undefined);
-      return;
-    }
+    setIsLoggingIn(true);
+    try {
+      const res = await login(cleanIdentifier, password);
+      if (res.requiresGoogleAuth) {
+        await handleGoogleEmailLogin(cleanIdentifier.includes('@') ? cleanIdentifier : undefined);
+        return;
+      }
 
-    if (!res.success) {
-      setErrorMsg(res.message);
-    } else {
-      setSuccessMsg(res.message);
+      if (!res.success) {
+        setErrorMsg(res.message);
+      } else {
+        setSuccessMsg(res.message);
+      }
+    } finally {
+      setIsLoggingIn(false);
     }
   };
 
@@ -221,7 +227,7 @@ export const LoginPage: React.FC = () => {
     setCandidatePassword('');
   };
 
-  const handleCandidateExamSubmit = (e: React.FormEvent) => {
+  const handleCandidateExamSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setCandidateAuthError('');
 
@@ -235,10 +241,8 @@ export const LoginPage: React.FC = () => {
     }
 
     setIsCandidateVerifying(true);
-    setTimeout(() => {
-      const res = login(candidateUsername.trim(), candidatePassword);
-      setIsCandidateVerifying(false);
-
+    try {
+      const res = await login(candidateUsername.trim(), candidatePassword);
       if (!res.success) {
         setCandidateAuthError(res.message || 'Xác thực thất bại! Tên đăng nhập hoặc mật khẩu không chính xác.');
         return;
@@ -247,9 +251,11 @@ export const LoginPage: React.FC = () => {
       if (pendingExam) {
         const examIdToStart = pendingExam.id;
         setPendingExam(null);
-        startExam(examIdToStart);
+        startExam(examIdToStart, res.user);
       }
-    }, 350);
+    } finally {
+      setIsCandidateVerifying(false);
+    }
   };
 
   const handleRedirectToFullLogin = () => {
@@ -1456,10 +1462,10 @@ export const LoginPage: React.FC = () => {
 
                   <button
                     type="submit"
-                    disabled={isGoogleAuthenticating}
+                    disabled={isGoogleAuthenticating || isLoggingIn}
                     className="w-full py-2.5 px-4 bg-indigo-600 hover:bg-indigo-500 text-white font-semibold text-sm rounded-xl shadow-md transition-colors flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
                   >
-                    {isGoogleAuthenticating ? (
+                    {isGoogleAuthenticating || isLoggingIn ? (
                       <>
                         <RefreshCw className="w-4 h-4 animate-spin" />
                         <span>Đang xác thực...</span>

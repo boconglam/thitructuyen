@@ -29,6 +29,27 @@
       },
       "required": ["id", "username", "fullName", "email", "role", "status"]
     },
+    "StudentAuth": {
+      "title": "StudentAuth",
+      "description": "Thông tin xác thực băm mật khẩu (SHA-256 + salt, không chứa PII) phục vụ đăng nhập học sinh/giám thị trên mọi thiết bị",
+      "type": "object",
+      "properties": {
+        "authKey": { "type": "string", "maxLength": 128 },
+        "userId": { "type": "string", "maxLength": 128 },
+        "username": { "type": "string", "maxLength": 128 },
+        "passwordHash": { "type": "string", "maxLength": 64 },
+        "passwordSalt": { "type": "string", "maxLength": 64 },
+        "role": { "type": "string", "enum": ["student", "proctor"] },
+        "status": { "type": "string", "enum": ["active", "locked"] },
+        "fullName": { "type": "string", "maxLength": 160 },
+        "studentId": { "type": "string", "maxLength": 128 },
+        "studentCode": { "type": "string", "maxLength": 64 },
+        "classId": { "type": "string", "maxLength": 128 },
+        "className": { "type": "string", "maxLength": 64 },
+        "updatedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["authKey", "userId", "username", "passwordHash", "passwordSalt", "role", "status", "fullName"]
+    },
     "EmailAccount": {
       "title": "EmailAccount",
       "description": "Bản ghi định danh & trạng thái phê duyệt/xác thực theo Email (khóa tài liệu là email viết thường)",
@@ -257,6 +278,10 @@
     "/users/{userId}": {
       "schema": { "$ref": "#/entities/User" },
       "description": "Danh sách tài khoản người dùng"
+    },
+    "/studentAuth/{authKey}": {
+      "schema": { "$ref": "#/entities/StudentAuth" },
+      "description": "Chỉ mục xác thực tài khoản học sinh/giám thị (hàm băm mật khẩu SHA-256, không chứa PII)"
     },
     "/academicYears/{yearId}": {
       "schema": { "$ref": "#/entities/AcademicYear" },

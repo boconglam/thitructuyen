@@ -55,6 +55,10 @@ import {
   markPrecreatedEmailVerifiedInFirestore,
   upsertUserAndEmailAccountInFirestore,
   deleteUserAndEmailAccountInFirestore,
+  upsertStudentAuthInFirestore,
+  deleteStudentAuthInFirestore,
+  syncAllStudentAuthInFirestore,
+  verifyStudentAuthFromFirestore,
   upsertSubjectInFirestore,
   deleteSubjectInFirestore,
   upsertStudyTopicInFirestore,
@@ -115,7 +119,7 @@ interface AppContextType {
   login: (
     username: string,
     password?: string
-  ) => { success: boolean; message: string; user?: User; requiresGoogleAuth?: boolean };
+  ) => Promise<{ success: boolean; message: string; user?: User; requiresGoogleAuth?: boolean }>;
   loginWithGoogleEmail: (options?: {
     requireSuperAdmin?: boolean;
     loginHint?: string;
@@ -224,7 +228,7 @@ interface AppContextType {
   // Active Exam Taking (Student Mode)
   activeExam: Exam | null;
   activeAttempt: ExamAttempt | null;
-  startExam: (examId: string) => boolean;
+  startExam: (examId: string, userOverride?: User) => boolean;
   cancelActiveExam: () => void;
   updateExamAnswer: (questionId: string, answer: string | string[]) => void;
   recordViolation: (type: ViolationEvent['type'], detail: string, severity?: ViolationEvent['severity']) => void;
@@ -471,6 +475,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
         if (loaded.emailAccounts && loaded.emailAccounts.length > 0) {
           loaded.emailAccounts.forEach((remote) => {
+            if (remote.role === 'student' || remote.role === 'proctor') return;
             const remoteEmail = remote.email.toLowerCase();
             const idx = baseList.findIndex(
               (u) => u.email.toLowerCase() === remoteEmail || u.id === remote.id
@@ -481,6 +486,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
                 permissions: mergePermissionsWithDefaults(remote.role, remote.permissions),
               });
             } else {
+              if (baseList[idx].role === 'student' || baseList[idx].role === 'proctor') return;
               const mergedRole = remote.role || baseList[idx].role;
               baseList[idx] = {
                 ...baseList[idx],
@@ -586,6 +592,15 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         return false;
       }
       applyLoadedFirebaseState(loaded);
+      if (effectiveRole === 'super_admin' || effectiveRole === 'admin') {
+        const syncedUsers = Array.isArray(loaded.collections.users)
+          ? (loaded.collections.users as User[])
+          : users;
+        const syncedStudents = Array.isArray(loaded.collections.students)
+          ? (loaded.collections.students as Student[])
+          : students;
+        void syncAllStudentAuthInFirestore(syncedUsers, syncedStudents);
+      }
       setIsCloudHydrated(true);
       setFirebaseStatus('synced');
       const syncLabel = loaded.metadata?.updatedAt
@@ -804,18 +819,135 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     }
   };
 
-  const login = (username: string, password?: string) => {
+  const login = async (username: string, password?: string) => {
     const clean = username.trim().toLowerCase();
-    let user = users.find(
+    const rawPass = password ?? '';
+    const trimmedPass = rawPass.trim();
+
+    let localUser = users.find(
       (u) => u.username.toLowerCase() === clean || u.email.toLowerCase() === clean
     );
 
     const matchedStu = students.find((s) => s.studentCode.toLowerCase() === clean);
-    if (!user && matchedStu) {
-      user = users.find((u) => u.studentId === matchedStu.id);
+    if (!localUser && matchedStu) {
+      localUser = users.find((u) => u.role === 'student' && u.studentId === matchedStu.id);
     }
 
-    if (!user) {
+    // Super Admin, Admin, and Teachers authenticate via verified Google Email
+    if (
+      localUser &&
+      (localUser.role === 'super_admin' ||
+        localUser.role === 'admin' ||
+        localUser.role === 'teacher' ||
+        localUser.email.toLowerCase() === SUPER_ADMIN_EMAIL)
+    ) {
+      return {
+        success: false,
+        requiresGoogleAuth: true,
+        message: 'Tài khoản này sử dụng xác thực Google Email.',
+      };
+    }
+
+    // 1. Check authoritative Firestore studentAuth lookup (works across browsers/devices)
+    const cloudAuth = await verifyStudentAuthFromFirestore(clean, rawPass);
+    if (cloudAuth.found && cloudAuth.record) {
+      const rec = cloudAuth.record;
+      if (cloudAuth.locked || rec.status === 'locked') {
+        return {
+          success: false,
+          message: 'Tài khoản này hiện đang bị khóa tạm thời. Vui lòng liên hệ quản trị viên.',
+        };
+      }
+
+      if (cloudAuth.matched) {
+        const nowStr = new Date().toISOString().replace('T', ' ').substring(0, 16);
+        const existingLocal =
+          users.find((u) => u.id === rec.userId) ||
+          users.find((u) => u.username.toLowerCase() === rec.username.toLowerCase()) ||
+          localUser;
+
+        const hydratedUser: User = {
+          ...existingLocal,
+          id: rec.userId,
+          username: rec.username,
+          password: trimmedPass || rawPass,
+          fullName: rec.fullName,
+          email: existingLocal?.email || `${rec.username}@student.local`,
+          phone: existingLocal?.phone || '',
+          role: rec.role,
+          isSuperAdmin: false,
+          status: 'active',
+          approvalStatus: 'approved',
+          emailVerified: true,
+          homeroomClassName: rec.className || existingLocal?.homeroomClassName,
+          studentId: rec.studentId || existingLocal?.studentId,
+          createdAt: existingLocal?.createdAt || nowStr.slice(0, 10),
+          lastLogin: nowStr,
+          permissions: mergePermissionsWithDefaults(rec.role, existingLocal?.permissions),
+        };
+
+        setUsers((prev) => {
+          const idx = prev.findIndex((u) => u.id === hydratedUser.id);
+          if (idx === -1) return [hydratedUser, ...prev];
+          return prev.map((u, i) => (i === idx ? hydratedUser : u));
+        });
+
+        if (rec.role === 'student' && rec.studentId) {
+          setStudents((prev) => {
+            if (prev.some((s) => s.id === rec.studentId)) return prev;
+            const synthesized: Student = {
+              id: rec.studentId!,
+              studentCode: rec.studentCode || rec.username.toUpperCase(),
+              fullName: rec.fullName,
+              classId: rec.classId || '',
+              className: rec.className || '---',
+              gender: 'Nam',
+              dateOfBirth: '2008-01-01',
+              email: `${rec.username}@student.local`,
+              phone: '',
+              status: 'active',
+              totalPoints: 0,
+              examCount: 0,
+              rank: prev.length + 1,
+            };
+            return [synthesized, ...prev];
+          });
+        }
+
+        setCurrentUser(hydratedUser);
+        setCurrentRole(hydratedUser.role);
+        setIsLoggedIn(true);
+
+        logAction(
+          'LOGIN',
+          'USER',
+          `Đăng nhập thành công với vai trò: ${hydratedUser.role.toUpperCase()} (${hydratedUser.fullName})`
+        );
+        return {
+          success: true,
+          message: `Chào mừng ${hydratedUser.fullName} đã đăng nhập thành công!`,
+          user: hydratedUser,
+        };
+      }
+
+      const localExpected = (localUser?.password ?? '123456').trim();
+      const localMatchesOffline =
+        localUser &&
+        localUser.status === 'active' &&
+        (rawPass === localExpected || (trimmedPass.length > 0 && trimmedPass === localExpected));
+
+      if (!localMatchesOffline) {
+        return {
+          success: false,
+          message: !rawPass
+            ? 'Vui lòng nhập mật khẩu đăng nhập.'
+            : 'Mật khẩu không chính xác! Vui lòng kiểm tra lại.',
+        };
+      }
+    }
+
+    // 2. Fallback to local state (same-browser or offline mode)
+    if (!localUser) {
       if (matchedStu) {
         return {
           success: false,
@@ -825,41 +957,27 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       return { success: false, message: 'Tên đăng nhập hoặc mã học sinh không tồn tại trong hệ thống!' };
     }
 
-    // Super Admin, Admin, and Teachers authenticate via verified Google Email
-    if (
-      user.role === 'super_admin' ||
-      user.role === 'admin' ||
-      user.role === 'teacher' ||
-      user.email.toLowerCase() === SUPER_ADMIN_EMAIL
-    ) {
-      return {
-        success: false,
-        requiresGoogleAuth: true,
-        message: 'Tài khoản này sử dụng xác thực Google Email.',
-      };
-    }
-
-    if (user.status === 'locked') {
+    if (localUser.status === 'locked') {
       return { success: false, message: 'Tài khoản này hiện đang bị khóa tạm thời. Vui lòng liên hệ quản trị viên.' };
     }
 
-    const expectedPassword = user.password ?? '123456';
-    if (!password || password !== expectedPassword) {
+    const expectedPassword = (localUser.password ?? '123456').trim();
+    if (!rawPass || (rawPass !== expectedPassword && trimmedPass !== expectedPassword)) {
       return {
         success: false,
-        message: !password
+        message: !rawPass
           ? 'Vui lòng nhập mật khẩu đăng nhập.'
           : 'Mật khẩu không chính xác! Vui lòng kiểm tra lại.',
       };
     }
 
     const updatedUser: User = {
-      ...user,
-      permissions: mergePermissionsWithDefaults(user.role, user.permissions),
+      ...localUser,
+      permissions: mergePermissionsWithDefaults(localUser.role, localUser.permissions),
       lastLogin: new Date().toISOString().replace('T', ' ').substring(0, 16),
     };
 
-    setUsers((prev) => prev.map((u) => (u.id === user!.id ? updatedUser : u)));
+    setUsers((prev) => prev.map((u) => (u.id === localUser!.id ? updatedUser : u)));
     setCurrentUser(updatedUser);
     setCurrentRole(updatedUser.role);
     setIsLoggedIn(true);
@@ -1873,40 +1991,36 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   };
 
   const updateStudent = (id: string, updates: Partial<Student>) => {
-    let updatedStudent: Student | null = null;
-    setStudents((prev) =>
-      prev.map((s) => {
-        if (s.id === id) {
-          updatedStudent = { ...s, ...updates };
-          return updatedStudent;
-        }
-        return s;
-      })
-    );
-    if (updatedStudent && auth.currentUser && auth.currentUser.emailVerified) {
-      void upsertDocInFirestore('students', id, updatedStudent as unknown as Record<string, unknown>);
+    const existingStudent = students.find((s) => s.id === id);
+    if (!existingStudent) return;
+    const syncedStudent: Student = { ...existingStudent, ...updates };
+    const codeChanged =
+      updates.studentCode &&
+      updates.studentCode.trim().toLowerCase() !== existingStudent.studentCode.trim().toLowerCase();
+
+    setStudents((prev) => prev.map((s) => (s.id === id ? syncedStudent : s)));
+    if (auth.currentUser && auth.currentUser.emailVerified) {
+      void upsertDocInFirestore('students', id, syncedStudent as unknown as Record<string, unknown>);
     }
-    const syncedStudent = updatedStudent as Student | null;
-    if (syncedStudent) {
-      const linkedUsersToSync: User[] = [];
-      setUsers((prev) =>
-        prev.map((u) => {
-          if (u.role === 'student' && u.studentId === id) {
-            const nextUser: User = {
-              ...u,
-              fullName: syncedStudent.fullName,
-              phone: syncedStudent.phone || u.phone,
-              homeroomClassName: syncedStudent.className || u.homeroomClassName,
-            };
-            linkedUsersToSync.push(nextUser);
-            return nextUser;
-          }
-          return u;
-        })
-      );
-      if (linkedUsersToSync.length > 0 && auth.currentUser && auth.currentUser.emailVerified) {
+
+    const linkedUsersToSync = users
+      .filter((u) => u.role === 'student' && u.studentId === id)
+      .map((u) => ({
+        ...u,
+        fullName: syncedStudent.fullName,
+        phone: syncedStudent.phone || u.phone,
+        homeroomClassName: syncedStudent.className || u.homeroomClassName,
+      }));
+
+    if (linkedUsersToSync.length > 0) {
+      const byId = new Map(linkedUsersToSync.map((u) => [u.id, u]));
+      setUsers((prev) => prev.map((u) => byId.get(u.id) || u));
+      if (auth.currentUser && auth.currentUser.emailVerified) {
+        if (codeChanged) {
+          void deleteStudentAuthInFirestore({ studentCode: existingStudent.studentCode });
+        }
         linkedUsersToSync.forEach((u) => {
-          void upsertUserAndEmailAccountInFirestore(u).catch(() => {});
+          void upsertUserAndEmailAccountInFirestore(u, syncedStudent).catch(() => {});
         });
       }
     }
@@ -1922,6 +2036,12 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       setUsers((prev) => prev.filter((u) => !linkedIds.has(u.id)));
       if (auth.currentUser && auth.currentUser.emailVerified) {
         void bulkDeleteDocsFromFirestore('users', Array.from(linkedIds));
+        linkedUsers.forEach((lu) => {
+          void deleteStudentAuthInFirestore({
+            username: lu.username,
+            studentCode: target?.studentCode,
+          });
+        });
       }
     }
     if (auth.currentUser && auth.currentUser.emailVerified) {
@@ -1949,15 +2069,24 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     if (!studentIds.length) return;
     const count = studentIds.length;
     const studentIdSet = new Set(studentIds);
-    const linkedUserIds = users
-      .filter((u) => u.role === 'student' && u.studentId && studentIdSet.has(u.studentId))
-      .map((u) => u.id);
+    const studentMap = new Map(students.map((s) => [s.id, s]));
+    const linkedUsers = users.filter(
+      (u) => u.role === 'student' && u.studentId && studentIdSet.has(u.studentId)
+    );
+    const linkedUserIds = linkedUsers.map((u) => u.id);
     setStudents((prev) => prev.filter((s) => !studentIdSet.has(s.id)));
     if (linkedUserIds.length > 0) {
       const linkedIdSet = new Set(linkedUserIds);
       setUsers((prev) => prev.filter((u) => !linkedIdSet.has(u.id)));
       if (auth.currentUser && auth.currentUser.emailVerified) {
         void bulkDeleteDocsFromFirestore('users', linkedUserIds);
+        linkedUsers.forEach((lu) => {
+          const st = lu.studentId ? studentMap.get(lu.studentId) : undefined;
+          void deleteStudentAuthInFirestore({
+            username: lu.username,
+            studentCode: st?.studentCode,
+          });
+        });
       }
     }
     if (auth.currentUser && auth.currentUser.emailVerified) {
@@ -2012,6 +2141,8 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       safeRole === 'teacher' || safeRole === 'admin';
     const newUser: User = {
       ...userData,
+      username: userData.username.trim(),
+      ...(userData.password !== undefined ? { password: userData.password.trim() } : {}),
       id,
       role: safeRole,
       isSuperAdmin: false,
@@ -2028,9 +2159,12 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         (currentUser ? `${currentUser.fullName} (${currentUser.email})` : SUPER_ADMIN_EMAIL),
       approvedAt: userData.approvedAt || new Date().toISOString().replace('T', ' ').substring(0, 16),
     };
+    const linkedStu = newUser.studentId
+      ? students.find((s) => s.id === newUser.studentId)
+      : undefined;
     setUsers((prev) => [newUser, ...prev]);
     if (auth.currentUser) {
-      void upsertUserAndEmailAccountInFirestore(newUser).catch((err) =>
+      void upsertUserAndEmailAccountInFirestore(newUser, linkedStu).catch((err) =>
         console.warn('Firestore addUser sync warning:', err)
       );
     }
@@ -2058,21 +2192,31 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       : updates.role ?? existing.role;
 
     const emailChanged = !isProtectedSuper && nextEmail !== existing.email.toLowerCase();
+    const nextUsername = (updates.username ?? existing.username).trim();
+    const usernameChanged = nextUsername.toLowerCase() !== existing.username.trim().toLowerCase();
     const updatedUser: User = {
       ...existing,
       ...updates,
+      username: nextUsername,
+      ...(updates.password !== undefined ? { password: updates.password.trim() } : {}),
       email: nextEmail,
       role: nextRole,
       isSuperAdmin: isProtectedSuper,
       emailVerified: emailChanged ? false : (updates.emailVerified ?? existing.emailVerified),
     };
+    const linkedStu = updatedUser.studentId
+      ? students.find((s) => s.id === updatedUser.studentId)
+      : undefined;
 
     setUsers((prev) => prev.map((u) => (u.id === id ? updatedUser : u)));
     if (auth.currentUser) {
       if (emailChanged && existing.email) {
         void deleteUserAndEmailAccountInFirestore(existing.id, existing.email, existing.role).catch(() => {});
       }
-      void upsertUserAndEmailAccountInFirestore(updatedUser).catch((err) =>
+      if (usernameChanged && (existing.role === 'student' || existing.role === 'proctor')) {
+        void deleteStudentAuthInFirestore({ username: existing.username });
+      }
+      void upsertUserAndEmailAccountInFirestore(updatedUser, linkedStu).catch((err) =>
         console.warn('Firestore updateUser sync warning:', err)
       );
     }
@@ -2084,11 +2228,15 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     if (!target || target.role === 'super_admin' || target.email.toLowerCase() === SUPER_ADMIN_EMAIL) {
       return;
     }
+    const linkedStu = target.studentId
+      ? students.find((s) => s.id === target.studentId)
+      : undefined;
     setUsers((prev) => prev.filter((u) => u.id !== id));
     if (auth.currentUser) {
-      void deleteUserAndEmailAccountInFirestore(id, target.email, target.role).catch((err) =>
-        console.warn('Firestore deleteUser sync warning:', err)
-      );
+      void deleteUserAndEmailAccountInFirestore(id, target.email, target.role, {
+        username: target.username,
+        studentCode: linkedStu?.studentCode,
+      }).catch((err) => console.warn('Firestore deleteUser sync warning:', err));
     }
     logAction('DELETE', 'USER', `Xóa tài khoản người dùng: ${target?.username || id}`);
   };
@@ -2104,12 +2252,15 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         u.email.toLowerCase() !== SUPER_ADMIN_EMAIL
     );
     const idsToDelete = targetsToDelete.map((u) => u.id);
+    const studentMap = new Map(students.map((s) => [s.id, s]));
     setUsers((prev) => prev.filter((u) => !idsToDelete.includes(u.id)));
     if (auth.currentUser) {
       targetsToDelete.forEach((t) => {
-        void deleteUserAndEmailAccountInFirestore(t.id, t.email, t.role).catch((err) =>
-          console.warn('Firestore bulkDelete sync warning:', err)
-        );
+        const linkedStu = t.studentId ? studentMap.get(t.studentId) : undefined;
+        void deleteUserAndEmailAccountInFirestore(t.id, t.email, t.role, {
+          username: t.username,
+          studentCode: linkedStu?.studentCode,
+        }).catch((err) => console.warn('Firestore bulkDelete sync warning:', err));
       });
     }
     logAction('DELETE', 'USER', `Xóa hàng loạt ${idsToDelete.length} tài khoản người dùng thành công.`);
@@ -2123,6 +2274,9 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     }
     const newStatus = existing.status === 'active' ? 'locked' : 'active';
     const updatedUser: User = { ...existing, status: newStatus };
+    const linkedStu = updatedUser.studentId
+      ? students.find((s) => s.id === updatedUser.studentId)
+      : undefined;
 
     setUsers((prev) => prev.map((u) => (u.id === id ? updatedUser : u)));
     logAction(
@@ -2132,7 +2286,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       newStatus === 'locked' ? 'WARNING' : 'SUCCESS'
     );
     if (auth.currentUser) {
-      void upsertUserAndEmailAccountInFirestore(updatedUser).catch((err) =>
+      void upsertUserAndEmailAccountInFirestore(updatedUser, linkedStu).catch((err) =>
         console.warn('Firestore toggleUserStatus sync warning:', err)
       );
     }
@@ -2235,7 +2389,10 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     });
 
     if (auth.currentUser && auth.currentUser.emailVerified) {
-      void upsertUserAndEmailAccountInFirestore(savedUser).catch((err) =>
+      if (existingUser && existingUser.username.toLowerCase() !== cleanUsername) {
+        void deleteStudentAuthInFirestore({ username: existingUser.username });
+      }
+      void upsertUserAndEmailAccountInFirestore(savedUser, student).catch((err) =>
         console.warn('Firestore upsertStudentAccount sync warning:', err)
       );
     }
@@ -2274,6 +2431,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     const usedUsernames = new Set(users.map((u) => u.username.toLowerCase()));
     const nextUsers = [...users];
     const changedUsers: User[] = [];
+    const replacedUsernames: string[] = [];
     let createdCount = 0;
     let updatedCount = 0;
     let skippedCount = 0;
@@ -2309,6 +2467,10 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         candidateUsername = `${candidateUsername}_${suffix}`;
       }
       usedUsernames.add(candidateUsername);
+
+      if (existingUser && existingUser.username.toLowerCase() !== candidateUsername) {
+        replacedUsernames.push(existingUser.username);
+      }
 
       const savedUser: User = {
         ...existingUser,
@@ -2353,10 +2515,14 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     if (changedUsers.length > 0) {
       setUsers(nextUsers);
       if (auth.currentUser && auth.currentUser.emailVerified) {
+        replacedUsernames.forEach((oldUsername) => {
+          void deleteStudentAuthInFirestore({ username: oldUsername });
+        });
         void bulkUpsertDocsInFirestore(
           'users',
           changedUsers as unknown as Array<Record<string, unknown> & { id?: string }>
         );
+        void syncAllStudentAuthInFirestore(changedUsers, students);
       }
       logAction(
         'CREATE',
@@ -2371,9 +2537,14 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   const deleteStudentAccount = (studentId: string): boolean => {
     const target = users.find((u) => u.role === 'student' && u.studentId === studentId);
     if (!target) return false;
+    const linkedStudent = students.find((s) => s.id === studentId);
     setUsers((prev) => prev.filter((u) => u.id !== target.id));
     if (auth.currentUser && auth.currentUser.emailVerified) {
       void deleteDocFromFirestore('users', target.id);
+      void deleteStudentAuthInFirestore({
+        username: target.username,
+        studentCode: linkedStudent?.studentCode,
+      });
     }
     logAction('DELETE', 'USER', `Xóa tài khoản đăng nhập học sinh: ${target.fullName} (@${target.username})`);
     return true;
@@ -2388,9 +2559,17 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     if (targets.length === 0) return 0;
     const targetIds = targets.map((t) => t.id);
     const targetIdSet = new Set(targetIds);
+    const studentMap = new Map(students.map((s) => [s.id, s]));
     setUsers((prev) => prev.filter((u) => !targetIdSet.has(u.id)));
     if (auth.currentUser && auth.currentUser.emailVerified) {
       void bulkDeleteDocsFromFirestore('users', targetIds);
+      targets.forEach((t) => {
+        const linkedStu = t.studentId ? studentMap.get(t.studentId) : undefined;
+        void deleteStudentAuthInFirestore({
+          username: t.username,
+          studentCode: linkedStu?.studentCode,
+        });
+      });
     }
     logAction(
       'DELETE',
@@ -2636,8 +2815,9 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   };
 
   // Active Exam Flow for Student
-  const startExam = (examId: string): boolean => {
-    if (!isLoggedIn || !currentUser) {
+  const startExam = (examId: string, userOverride?: User): boolean => {
+    const activeUser = userOverride || currentUser;
+    if ((!isLoggedIn && !userOverride) || !activeUser) {
       console.warn('Yêu cầu xác thực đăng nhập tài khoản trước khi vào phòng thi.');
       return false;
     }
@@ -2646,11 +2826,11 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     if (!exam) return false;
 
     // Check if student already submitted or disqualified
-    const currentStudent = students.find((s) => s.id === currentUser?.studentId) || {
-      id: currentUser.id,
-      fullName: currentUser.fullName,
-      studentCode: currentUser.username.toUpperCase(),
-      className: 'Thí sinh tự do',
+    const currentStudent = students.find((s) => s.id === activeUser?.studentId) || {
+      id: activeUser.id,
+      fullName: activeUser.fullName,
+      studentCode: activeUser.username.toUpperCase(),
+      className: activeUser.homeroomClassName || 'Thí sinh tự do',
       grade: 12,
       academicYearId: currentAcademicYear.id,
       status: 'active',

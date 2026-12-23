@@ -113,6 +113,32 @@ service cloud.firestore {
         && data.status in ['active', 'locked'];
     }
 
+    function isValidStudentAuthDoc(data) {
+      return data.keys().hasAll([
+          'authKey', 'userId', 'username', 'passwordHash', 'passwordSalt',
+          'role', 'status', 'fullName'
+        ])
+        && data.keys().hasOnly([
+          'authKey', 'userId', 'username', 'passwordHash', 'passwordSalt',
+          'role', 'status', 'fullName', 'studentId', 'studentCode',
+          'classId', 'className', 'updatedAt', '_syncedAt'
+        ])
+        && isValidId(data.authKey)
+        && data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128
+        && data.username is string && data.username.size() >= 1 && data.username.size() <= 128
+        && data.passwordHash is string && data.passwordHash.size() == 64 && data.passwordHash.matches('^[a-f0-9]{64}$')
+        && data.passwordSalt is string && data.passwordSalt.size() >= 8 && data.passwordSalt.size() <= 64
+        && data.role in ['student', 'proctor']
+        && data.status in ['active', 'locked']
+        && data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 160
+        && (!('studentId' in data) || (data.studentId is string && data.studentId.size() <= 128))
+        && (!('studentCode' in data) || (data.studentCode is string && data.studentCode.size() <= 64))
+        && (!('classId' in data) || (data.classId is string && data.classId.size() <= 128))
+        && (!('className' in data) || (data.className is string && data.className.size() <= 64))
+        && (!('updatedAt' in data) || (data.updatedAt is string && data.updatedAt.size() <= 64))
+        && (!('_syncedAt' in data) || (data._syncedAt is string && data._syncedAt.size() <= 64));
+    }
+
     function isValidSubjectDoc(data) {
       return data.keys().hasAll(['id', 'code', 'name', 'status'])
         && data.keys().hasOnly(['id', 'code', 'name', 'department', 'description', 'status', 'createdAt', '_syncedAt'])
@@ -223,6 +249,20 @@ service cloud.firestore {
         )
       );
       allow delete: if isValidId(userId) && isAdmin() && existing().role != 'super_admin';
+    }
+
+    match /studentAuth/{authKey} {
+      allow get: if isValidId(authKey);
+      allow list: if isAdmin();
+      allow create: if isValidId(authKey)
+        && isAdmin()
+        && isValidStudentAuthDoc(incoming())
+        && incoming().authKey == authKey;
+      allow update: if isValidId(authKey)
+        && isAdmin()
+        && isValidStudentAuthDoc(incoming())
+        && incoming().authKey == existing().authKey;
+      allow delete: if isValidId(authKey) && isAdmin();
     }
 
     match /system/{docId} {

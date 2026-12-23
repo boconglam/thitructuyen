@@ -51,7 +51,7 @@ export const StudentPortal: React.FC = () => {
 
   const displayName = student?.fullName || currentUser?.fullName || 'Thí sinh';
   const displayCode = student?.studentCode || currentUser?.username || '---';
-  const displayClass = student?.className || '---';
+  const displayClass = student?.className || currentUser?.homeroomClassName || '---';
 
   // My attempts
   const myAttempts = student ? attempts.filter((a) => a.studentId === student.id) : [];
