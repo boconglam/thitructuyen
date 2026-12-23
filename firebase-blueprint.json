@@ -191,7 +191,7 @@
     },
     "Exam": {
       "title": "Exam",
-      "description": "Đề thi và cấu hình giám sát an ninh",
+      "description": "Đề thi và cấu hình giám sát an ninh, danh sách phòng thi theo khối",
       "type": "object",
       "properties": {
         "id": { "type": "string" },
@@ -202,7 +202,8 @@
         "durationMinutes": { "type": "number" },
         "totalPoints": { "type": "number" },
         "passingScore": { "type": "number" },
-        "status": { "type": "string" }
+        "status": { "type": "string" },
+        "rooms": { "type": "array" }
       },
       "required": ["id", "code", "title", "subject", "durationMinutes"]
     },
@@ -218,6 +219,8 @@
         "studentName": { "type": "string", "maxLength": 160 },
         "studentCode": { "type": "string", "maxLength": 64 },
         "className": { "type": "string", "maxLength": 64 },
+        "roomId": { "type": "string", "maxLength": 128 },
+        "roomName": { "type": "string", "maxLength": 160 },
         "startTime": { "type": "string", "maxLength": 64 },
         "submitTime": { "type": "string", "maxLength": 64 },
         "status": { "type": "string", "enum": ["in_progress", "submitted", "disqualified", "timeout"] },

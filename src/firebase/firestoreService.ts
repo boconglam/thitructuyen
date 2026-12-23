@@ -1327,6 +1327,8 @@ export function sanitizeAttemptForFirestore(
     violations: cleanViolations,
   };
 
+  if (attempt.roomId) payload.roomId = clampStr(attempt.roomId, 128);
+  if (attempt.roomName) payload.roomName = clampStr(attempt.roomName, 160);
   if (attempt.submitTime) payload.submitTime = clampStr(attempt.submitTime, 64);
   if (attempt.proctorNotes) payload.proctorNotes = clampStr(attempt.proctorNotes, 1000);
   if (attempt.gradedBy) payload.gradedBy = clampStr(attempt.gradedBy, 160);
@@ -1347,6 +1349,8 @@ function normalizeAttemptFromDoc(data: Record<string, unknown>, docId: string): 
     studentName: String(clean.studentName || ''),
     studentCode: String(clean.studentCode || ''),
     className: String(clean.className || ''),
+    roomId: clean.roomId ? String(clean.roomId) : undefined,
+    roomName: clean.roomName ? String(clean.roomName) : undefined,
     startTime: String(clean.startTime || ''),
     submitTime: clean.submitTime ? String(clean.submitTime) : undefined,
     status: (clean.status || 'in_progress') as ExamAttempt['status'],

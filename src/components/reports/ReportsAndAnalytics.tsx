@@ -34,6 +34,12 @@ import {
 import { exportToExcel } from '../../utils/excelHelper';
 import { OfficialRankingBoard } from './OfficialRankingBoard';
 import { calculateContestRankings } from '../../utils/rankingEngine';
+import {
+  canSuperviseRoom,
+  doesAttemptBelongToRoom,
+  findRoomForStudentInExam,
+  getEffectiveExamRooms,
+} from '../../utils/examRoomEngine';
 
 type ReportTab = 'realtime' | 'individual' | 'classes' | 'rankings' | 'analytics';
 
@@ -44,6 +50,7 @@ export const ReportsAndAnalytics: React.FC = () => {
     questions,
     classes,
     students,
+    teachers,
     rankingRules,
     latestPublishedRanking,
     toggleLockExamResults,
@@ -55,6 +62,7 @@ export const ReportsAndAnalytics: React.FC = () => {
     currentUser?.role === 'super_admin' || currentUser?.role === 'admin';
 
   const [selectedExamId, setSelectedExamId] = useState<string>(exams[0]?.id || '');
+  const [selectedRoomId, setSelectedRoomId] = useState<string>('all');
   const [reportTab, setReportTab] = useState<ReportTab>('realtime');
 
   // Search & filter for individual results
@@ -71,18 +79,38 @@ export const ReportsAndAnalytics: React.FC = () => {
   const selectedExam = exams.find((e) => e.id === selectedExamId) || exams[0];
   const examAttempts = attempts.filter((a) => a.examId === selectedExam?.id);
 
+  // Room scoping for real-time monitoring
+  const allExamRooms = selectedExam
+    ? getEffectiveExamRooms(selectedExam, students, classes)
+    : [];
+  const accessibleRooms = canManageAdminReports
+    ? allExamRooms
+    : allExamRooms.filter((r) => canSuperviseRoom(currentUser, r, teachers));
+  const activeRealtimeRoom =
+    selectedRoomId === 'all'
+      ? null
+      : accessibleRooms.find((r) => r.id === selectedRoomId) || null;
+
+  const realtimeScopedAttempts = activeRealtimeRoom
+    ? examAttempts.filter((a) => doesAttemptBelongToRoom(a, activeRealtimeRoom))
+    : canManageAdminReports
+    ? examAttempts
+    : examAttempts.filter((a) =>
+        accessibleRooms.some((room) => doesAttemptBelongToRoom(a, room))
+      );
+
   // Assigned classes and total assigned students
   const assignedClasses = classes.filter((c) =>
     selectedExam?.assignedClassIds ? selectedExam.assignedClassIds.includes(c.id) : true
   );
   const totalAssignedStudents = assignedClasses.reduce((sum, c) => sum + c.studentCount, 0) || students.length;
 
-  // Real-time metrics
-  const liveInProgressAttempts = examAttempts.filter((a) => a.status === 'in_progress');
-  const submittedAttempts = examAttempts.filter(
+  // Real-time metrics (room-scoped)
+  const liveInProgressAttempts = realtimeScopedAttempts.filter((a) => a.status === 'in_progress');
+  const submittedAttempts = realtimeScopedAttempts.filter(
     (a) => a.status === 'submitted' || a.status === 'timeout'
   );
-  const disqualifiedAttempts = examAttempts.filter((a) => a.status === 'disqualified');
+  const disqualifiedAttempts = realtimeScopedAttempts.filter((a) => a.status === 'disqualified');
   const totalSubmissions = examAttempts.length;
 
   const participationRate =
@@ -264,7 +292,10 @@ export const ReportsAndAnalytics: React.FC = () => {
           {/* Exam Selector */}
           <select
             value={selectedExamId}
-            onChange={(e) => setSelectedExamId(e.target.value)}
+            onChange={(e) => {
+              setSelectedExamId(e.target.value);
+              setSelectedRoomId('all');
+            }}
             className="text-xs bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 cursor-pointer"
           >
             {exams.map((ex) => (
@@ -481,19 +512,41 @@ export const ReportsAndAnalytics: React.FC = () => {
 
           {/* Real-time Active Sessions Table */}
           <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-xs">
-            <div className="p-4 border-b border-slate-100 flex items-center justify-between">
+            <div className="p-4 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div>
                 <h3 className="font-bold text-slate-900 text-sm flex items-center gap-2">
                   <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-                  Danh Sách Thí Sinh Đang Dự Thi Trực Tiếp Theo Thời Gian Thực
+                  Danh Sách Thí Sinh Đang Dự Thi Trực Tiếp Theo Phòng Thi
                 </h3>
                 <p className="text-[11px] text-slate-500 mt-0.5">
-                  Cập nhật liên tục tiến độ trả lời câu hỏi và trạng thái giám sát AI của từng phòng thi
+                  {canManageAdminReports
+                    ? 'Super Admin / Admin có thể chọn phòng thi bất kỳ để kiểm tra tiến độ làm bài và giám sát AI'
+                    : 'Giáo viên chỉ xem các thí sinh thuộc phòng thi được phân công giám sát'}
                 </p>
               </div>
-              <span className="text-xs font-bold px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
-                {liveInProgressAttempts.length} phiên đang mở
-              </span>
+              <div className="flex flex-wrap items-center gap-2">
+                {accessibleRooms.length > 0 && (
+                  <select
+                    value={activeRealtimeRoom ? activeRealtimeRoom.id : 'all'}
+                    onChange={(e) => setSelectedRoomId(e.target.value)}
+                    className="text-xs bg-slate-50 border border-slate-200 rounded-xl px-3 py-1.5 font-semibold text-slate-700 focus:outline-none cursor-pointer"
+                  >
+                    <option value="all">
+                      {canManageAdminReports
+                        ? `Tất cả phòng (${accessibleRooms.length} phòng)`
+                        : `Tất cả phòng được phân công (${accessibleRooms.length} phòng)`}
+                    </option>
+                    {accessibleRooms.map((rm) => (
+                      <option key={rm.id} value={rm.id}>
+                        {rm.name} ({rm.studentIds.length} HS)
+                      </option>
+                    ))}
+                  </select>
+                )}
+                <span className="text-xs font-bold px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
+                  {liveInProgressAttempts.length} phiên đang mở
+                </span>
+              </div>
             </div>
 
             <div className="overflow-x-auto">
@@ -501,7 +554,7 @@ export const ReportsAndAnalytics: React.FC = () => {
                 <thead className="bg-slate-50 uppercase font-semibold text-slate-500 border-b border-slate-200">
                   <tr>
                     <th className="py-3 px-4">Thí sinh</th>
-                    <th className="py-3 px-4">Lớp</th>
+                    <th className="py-3 px-4">Phòng thi / Lớp</th>
                     <th className="py-3 px-4">Thời gian bắt đầu</th>
                     <th className="py-3 px-4">Tiến độ câu hỏi</th>
                     <th className="py-3 px-4">Giám sát AI</th>
@@ -510,10 +563,16 @@ export const ReportsAndAnalytics: React.FC = () => {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {liveInProgressAttempts.length === 0 ? (
+                  {!canManageAdminReports && accessibleRooms.length === 0 ? (
                     <tr>
                       <td colSpan={7} className="py-8 text-center text-slate-400">
-                        Hiện không có thí sinh nào đang làm bài trực tiếp trong kỳ thi này.
+                        Bạn chưa được phân công giám sát phòng thi nào trong kỳ thi này.
+                      </td>
+                    </tr>
+                  ) : liveInProgressAttempts.length === 0 ? (
+                    <tr>
+                      <td colSpan={7} className="py-8 text-center text-slate-400">
+                        Hiện không có thí sinh nào đang làm bài trực tiếp trong phạm vi phòng thi đang chọn.
                       </td>
                     </tr>
                   ) : (
@@ -521,6 +580,16 @@ export const ReportsAndAnalytics: React.FC = () => {
                       const answeredCount = Object.keys(att.answers || {}).length;
                       const totalQ = selectedExam.questionIds.length || 1;
                       const pct = Math.round((answeredCount / totalQ) * 100);
+                      const roomLabel =
+                        att.roomName ||
+                        (selectedExam
+                          ? findRoomForStudentInExam(
+                              selectedExam,
+                              { id: att.studentId, studentCode: att.studentCode },
+                              students,
+                              classes
+                            )?.name
+                          : undefined);
 
                       return (
                         <tr key={att.id} className="hover:bg-slate-50/80">
@@ -528,7 +597,14 @@ export const ReportsAndAnalytics: React.FC = () => {
                             <span className="font-bold text-slate-800">{att.studentName}</span>
                             <span className="block text-[10px] font-mono text-slate-400">{att.studentCode}</span>
                           </td>
-                          <td className="py-3 px-4 font-semibold text-slate-700">{att.className}</td>
+                          <td className="py-3 px-4 font-semibold text-slate-700">
+                            <div>Lớp {att.className}</div>
+                            {roomLabel && (
+                              <span className="inline-block mt-0.5 text-[10px] font-bold text-indigo-700 bg-indigo-50 px-1.5 py-0.5 rounded border border-indigo-200">
+                                {roomLabel}
+                              </span>
+                            )}
+                          </td>
                           <td className="py-3 px-4 font-mono text-slate-500">{new Date(att.startTime).toLocaleTimeString('vi-VN')}</td>
                           <td className="py-3 px-4">
                             <div className="w-36">

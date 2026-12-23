@@ -161,6 +161,30 @@ export interface ExamSecuritySettings {
 
 export type ExamStatus = 'draft' | 'scheduled' | 'ongoing' | 'completed' | 'cancelled';
 
+export interface ExamRoomStudentSummary {
+  id: string;
+  studentCode: string;
+  fullName: string;
+  classId: string;
+  className: string;
+  grade: number;
+}
+
+export interface ExamRoom {
+  id: string;
+  examId: string;
+  roomNumber: number;
+  name: string;
+  grade: number;
+  studentIds: string[];
+  studentCodes: string[];
+  roster?: ExamRoomStudentSummary[];
+  proctorIds: string[]; // Matches Teacher.id, User.id, and/or lowercase email/username
+  proctorNames: string[];
+  capacity: number;
+  updatedAt?: string;
+}
+
 export interface Exam {
   id: string;
   code: string;
@@ -178,6 +202,7 @@ export interface Exam {
   securitySettings: ExamSecuritySettings;
   questionIds: string[];
   assignedClassIds: string[]; // Các lớp được phép dự thi
+  rooms?: ExamRoom[]; // Danh sách phòng thi được chia theo khối (~24 HS/phòng)
   createdBy: string;
   createdAt: string;
   isResultsLocked?: boolean; // Khóa kết quả sau khi kết thúc hội thi
@@ -203,6 +228,8 @@ export interface ExamAttempt {
   studentName: string;
   studentCode: string;
   className: string;
+  roomId?: string;
+  roomName?: string;
   startTime: string;
   submitTime?: string;
   status: 'in_progress' | 'submitted' | 'disqualified' | 'timeout';

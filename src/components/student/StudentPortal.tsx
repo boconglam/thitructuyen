@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { useApp } from '../../context/AppContext';
 import { StudyTopic, LearningMaterial, CollectiveRankingScope } from '../../types';
 import { formatDurationSeconds, groupClassRankingsByScope } from '../../utils/rankingEngine';
+import { findRoomForStudentInExam } from '../../utils/examRoomEngine';
 import { EmbeddedMaterialViewer } from '../common/EmbeddedMaterialViewer';
 import {
   FileText,
@@ -24,6 +25,7 @@ export const StudentPortal: React.FC = () => {
     exams,
     currentUser,
     students,
+    classes,
     attempts,
     startExam,
     studyTopics,
@@ -188,6 +190,15 @@ export const StudentPortal: React.FC = () => {
             const hasAttempted = myAttempts.some(
               (a) => a.examId === exam.id && a.status !== 'in_progress'
             );
+            const assignedRoom = findRoomForStudentInExam(
+              exam,
+              {
+                id: student?.id || currentUser?.studentId || currentUser?.id,
+                studentCode: student?.studentCode || currentUser?.username,
+              },
+              students,
+              classes
+            );
 
             return (
               <div
@@ -196,9 +207,16 @@ export const StudentPortal: React.FC = () => {
               >
                 <div>
                   <div className="flex items-center justify-between gap-2 mb-3">
-                    <span className="px-2.5 py-1 rounded-md text-xs font-bold bg-indigo-50 text-indigo-700 border border-indigo-100">
-                      {exam.subject} - Khối {exam.grade}
-                    </span>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="px-2.5 py-1 rounded-md text-xs font-bold bg-indigo-50 text-indigo-700 border border-indigo-100">
+                        {exam.subject} - Khối {exam.grade}
+                      </span>
+                      {assignedRoom && (
+                        <span className="px-2.5 py-1 rounded-md text-xs font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                          {assignedRoom.name}
+                        </span>
+                      )}
+                    </div>
                     <span className="text-xs font-mono text-slate-400">{exam.code}</span>
                   </div>
 

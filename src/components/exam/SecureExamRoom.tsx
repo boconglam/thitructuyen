@@ -637,6 +637,11 @@ export const SecureExamRoom: React.FC = () => {
               </h1>
               <p className="text-xs text-slate-500">
                 Thí sinh: <strong className="text-slate-800">{activeAttempt.studentName}</strong> (Lớp {activeAttempt.className})
+                {activeAttempt.roomName && (
+                  <span className="ml-2 px-2 py-0.5 rounded bg-indigo-50 text-indigo-700 font-bold border border-indigo-200">
+                    {activeAttempt.roomName}
+                  </span>
+                )}
               </p>
             </div>
           </div>

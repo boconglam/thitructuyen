@@ -8,6 +8,7 @@ import {
   Student,
   Question,
   Exam,
+  ExamRoom,
   ExamStatus,
   ExamAttempt,
   AuditLog,
@@ -42,6 +43,10 @@ import {
 } from '../data/initialData';
 import { calculateContestRankings } from '../utils/rankingEngine';
 import { resolveEmbedMaterial } from '../utils/embedHelper';
+import {
+  findRoomForStudentInExam,
+  generateExamRoomsForExam,
+} from '../utils/examRoomEngine';
 import { onAuthStateChanged } from 'firebase/auth';
 import {
   uploadStateToFirebase,
@@ -222,6 +227,13 @@ interface AppContextType {
   deleteExam: (id: string) => void;
   toggleExamStatus: (id: string) => void;
   toggleLockExamResults: (id: string) => void;
+  generateExamRooms: (examId: string) => ExamRoom[];
+  assignRoomProctors: (
+    examId: string,
+    roomId: string,
+    proctorIds: string[],
+    proctorNames: string[]
+  ) => void;
 
   // Submissions & Proctoring
   attempts: ExamAttempt[];
@@ -2895,17 +2907,33 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   const addExam = (examData: Omit<Exam, 'id' | 'createdAt' | 'createdBy'>) => {
     const id = `exam-${Date.now()}`;
     const nowStr = new Date().toISOString().slice(0, 10);
-    const newExam: Exam = {
+    const baseExam: Exam = {
       ...examData,
       id,
       createdAt: nowStr,
       createdBy: currentUser ? currentUser.fullName : 'Quản trị viên',
     };
+    const initialRooms =
+      Array.isArray(examData.rooms) && examData.rooms.length > 0
+        ? examData.rooms
+        : generateExamRoomsForExam({
+            exam: baseExam,
+            students: studentsRef.current,
+            classes,
+          });
+    const newExam: Exam = {
+      ...baseExam,
+      rooms: initialRooms,
+    };
     setExams((prev) => [newExam, ...prev]);
     if (auth.currentUser && auth.currentUser.emailVerified) {
       void upsertDocInFirestore('exams', id, newExam as unknown as Record<string, unknown>);
     }
-    logAction('CREATE', 'EXAM', `Tạo cuộc thi/đề thi mới: ${examData.title} (${examData.code})`);
+    logAction(
+      'CREATE',
+      'EXAM',
+      `Tạo cuộc thi/đề thi mới: ${examData.title} (${examData.code}) — Đã chia ${initialRooms.length} phòng thi theo khối.`
+    );
   };
 
   const updateExam = (id: string, updates: Partial<Exam>) => {
@@ -2913,7 +2941,21 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     setExams((prev) =>
       prev.map((e) => {
         if (e.id === id) {
-          updatedExam = { ...e, ...updates };
+          const merged: Exam = { ...e, ...updates };
+          const shouldRecomputeRooms =
+            !updates.rooms &&
+            (updates.assignedClassIds !== undefined || updates.grade !== undefined);
+          updatedExam = shouldRecomputeRooms
+            ? {
+                ...merged,
+                rooms: generateExamRoomsForExam({
+                  exam: merged,
+                  students: studentsRef.current,
+                  classes,
+                  existingRooms: e.rooms,
+                }),
+              }
+            : merged;
           return updatedExam;
         }
         return e;
@@ -2923,6 +2965,80 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       void upsertDocInFirestore('exams', id, updatedExam as unknown as Record<string, unknown>);
     }
     logAction('UPDATE', 'EXAM', `Cập nhật cấu hình đề thi ID: ${id}`);
+  };
+
+  const generateExamRooms = (examId: string): ExamRoom[] => {
+    const target = exams.find((e) => e.id === examId);
+    if (!target) return [];
+    const nextRooms = generateExamRoomsForExam({
+      exam: target,
+      students: studentsRef.current,
+      classes,
+      existingRooms: target.rooms,
+    });
+    const updatedExam: Exam = {
+      ...target,
+      rooms: nextRooms,
+    };
+    setExams((prev) => prev.map((e) => (e.id === examId ? updatedExam : e)));
+    if (auth.currentUser && auth.currentUser.emailVerified) {
+      void upsertDocInFirestore('exams', examId, updatedExam as unknown as Record<string, unknown>);
+    }
+    logAction(
+      'UPDATE',
+      'EXAM',
+      `Chia lại ${nextRooms.length} phòng thi theo khối (~24 HS/phòng) cho cuộc thi "${target.title}".`
+    );
+    return nextRooms;
+  };
+
+  const assignRoomProctors = (
+    examId: string,
+    roomId: string,
+    proctorIds: string[],
+    proctorNames: string[]
+  ) => {
+    const target = exams.find((e) => e.id === examId);
+    if (!target) return;
+    const baseRooms =
+      Array.isArray(target.rooms) && target.rooms.length > 0
+        ? target.rooms
+        : generateExamRoomsForExam({
+            exam: target,
+            students: studentsRef.current,
+            classes,
+          });
+    const cleanIds = Array.from(new Set(proctorIds.map((v) => v.trim()).filter(Boolean)));
+    const cleanNames = Array.from(new Set(proctorNames.map((v) => v.trim()).filter(Boolean)));
+    const nowStr = new Date().toISOString();
+
+    let targetRoomName = roomId;
+    const updatedRooms = baseRooms.map((r) => {
+      if (r.id === roomId) {
+        targetRoomName = r.name;
+        return {
+          ...r,
+          proctorIds: cleanIds,
+          proctorNames: cleanNames,
+          updatedAt: nowStr,
+        };
+      }
+      return r;
+    });
+
+    const updatedExam: Exam = {
+      ...target,
+      rooms: updatedRooms,
+    };
+    setExams((prev) => prev.map((e) => (e.id === examId ? updatedExam : e)));
+    if (auth.currentUser && auth.currentUser.emailVerified) {
+      void upsertDocInFirestore('exams', examId, updatedExam as unknown as Record<string, unknown>);
+    }
+    logAction(
+      'UPDATE',
+      'PROCTORING',
+      `Phân công giám thị [${cleanNames.join(', ') || 'Chưa phân công'}] giám sát ${targetRoomName} (${target.code}).`
+    );
   };
 
   const deleteExam = (id: string) => {
@@ -3089,6 +3205,13 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       rank: 1,
     };
 
+    const assignedRoom = findRoomForStudentInExam(
+      exam,
+      currentStudent,
+      studentsRef.current,
+      classes
+    );
+
     const existing = attemptsRef.current.find(
       (a) => a.examId === examId && a.studentId === currentStudent.id
     );
@@ -3105,6 +3228,8 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     const attemptToRun: ExamAttempt = existing
       ? {
           ...existing,
+          roomId: existing.roomId || assignedRoom?.id,
+          roomName: existing.roomName || assignedRoom?.name,
           proctorNotes: existing.proctorNotes || 'Hệ thống khôi phục phiên thi bảo mật.',
         }
       : {
@@ -3115,6 +3240,8 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
           studentName: currentStudent.fullName,
           studentCode: currentStudent.studentCode,
           className: currentStudent.className,
+          roomId: assignedRoom?.id,
+          roomName: assignedRoom?.name,
           startTime: new Date().toISOString(),
           status: 'in_progress',
           score: 0,
@@ -3135,7 +3262,13 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       addAttempt(attemptToRun);
     }
 
-    logAction('LOGIN', 'PROCTORING', `Thí sinh ${currentStudent.fullName} bắt đầu bài thi: ${exam.title}`);
+    logAction(
+      'LOGIN',
+      'PROCTORING',
+      `Thí sinh ${currentStudent.fullName} bắt đầu bài thi: ${exam.title}${
+        assignedRoom ? ` (${assignedRoom.name})` : ''
+      }`
+    );
     return true;
   };
 
@@ -3730,6 +3863,8 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         deleteExam,
         toggleExamStatus,
         toggleLockExamResults,
+        generateExamRooms,
+        assignRoomProctors,
         attempts,
         addAttempt,
         updateAttempt,

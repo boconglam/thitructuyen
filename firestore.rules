@@ -190,7 +190,7 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'id', 'examId', 'examTitle', 'studentId', 'studentName',
-          'studentCode', 'className', 'startTime', 'submitTime', 'status',
+          'studentCode', 'className', 'roomId', 'roomName', 'startTime', 'submitTime', 'status',
           'score', 'totalScore', 'passed', 'answers', 'violations',
           'proctorNotes', 'gradedBy', 'feedback', 'webcamSnapshotUrl', '_syncedAt'
         ])
@@ -201,6 +201,8 @@ service cloud.firestore {
         && data.studentName is string && data.studentName.size() >= 1 && data.studentName.size() <= 160
         && data.studentCode is string && data.studentCode.size() >= 1 && data.studentCode.size() <= 64
         && data.className is string && data.className.size() >= 1 && data.className.size() <= 64
+        && (!('roomId' in data) || (data.roomId is string && data.roomId.size() <= 128))
+        && (!('roomName' in data) || (data.roomName is string && data.roomName.size() <= 160))
         && data.startTime is string && data.startTime.size() >= 1 && data.startTime.size() <= 64
         && data.status in ['in_progress', 'submitted', 'disqualified', 'timeout']
         && data.score is number && data.score >= 0 && data.score <= 1000
