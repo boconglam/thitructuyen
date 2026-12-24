@@ -136,7 +136,7 @@ export const EmbeddedMaterialViewer: React.FC<EmbeddedMaterialViewerProps> = ({
         </div>
       ) : (
         <div className="p-6 text-center text-xs text-rose-500">
-          Liên kết học liệu không hợp lệ hoặc không thể nhúng.
+          Liên kết học liệu không hợp lệ hoặc không thể hiển thị.
         </div>
       )}
 
@@ -150,8 +150,8 @@ export const EmbeddedMaterialViewer: React.FC<EmbeddedMaterialViewerProps> = ({
           <Info className="w-3.5 h-3.5 shrink-0 text-indigo-400" />
           <span>
             {isVideoPlayer
-              ? 'Trình phát video nhúng trực tiếp trong khung xem. Nhấn "Mở rộng khung" để xem kích thước lớn hơn.'
-              : 'Học liệu được nhúng trực tiếp trong khung xem. Nhấn "Mở rộng khung" để xem kích thước lớn hơn.'}
+              ? 'Trình phát video hiển thị trực tiếp trong khung xem. Nhấn "Mở rộng khung" để xem kích thước lớn hơn.'
+              : 'Học liệu hiển thị trực tiếp trong khung xem. Nhấn "Mở rộng khung" để xem kích thước lớn hơn.'}
           </span>
         </div>
         {material.durationOrSize && (

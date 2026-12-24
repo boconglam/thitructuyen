@@ -989,7 +989,7 @@ export const AccountManagement: React.FC = () => {
           {
             groupTitle: '2. Học liệu, Ngân hàng Câu hỏi, Đề thi & Giám thị',
             items: [
-              { key: 'canManageStudyTopics', label: 'Quản lý Chuyên đề & Học liệu nhúng', desc: 'Tạo chuyên đề, thêm/sửa/xóa YouTube, website' },
+              { key: 'canManageStudyTopics', label: 'Quản lý Chuyên đề & Học liệu', desc: 'Tạo chuyên đề, thêm/sửa/xóa YouTube, Website / Tài liệu' },
               { key: 'canManageQuestionBank', label: 'Quản lý Ngân hàng Câu hỏi', desc: 'Tạo, biên tập, nhập câu hỏi từ Excel' },
               { key: 'canCreateExams', label: 'Quản lý Đề thi & Cuộc thi', desc: 'Lập lịch thi, cấu hình chống gian lận' },
               { key: 'canProctorExams', label: 'Theo dõi Trực tiếp & Giám thị (Live)', desc: 'Truy cập phòng giám thị, cảnh báo và xử lý vi phạm' },

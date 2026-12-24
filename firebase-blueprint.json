@@ -273,6 +273,21 @@
         "materials": { "type": "array" }
       },
       "required": ["id", "title", "subject", "grade", "author", "isPublished"]
+    },
+    "AgencyConfig": {
+      "title": "AgencyConfig",
+      "description": "Thông tin tên cơ quan chủ quản, tên trường, địa danh và người ký duyệt mặc định cho phiếu điểm và giấy chứng nhận",
+      "type": "object",
+      "properties": {
+        "parentAgency": { "type": "string", "maxLength": 200 },
+        "schoolName": { "type": "string", "maxLength": 200 },
+        "locationName": { "type": "string", "maxLength": 120 },
+        "defaultSignerTitle": { "type": "string", "maxLength": 120 },
+        "defaultSignerName": { "type": "string", "maxLength": 160 },
+        "scoreSlipDocPrefix": { "type": "string", "maxLength": 64 },
+        "certificateDocPrefix": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["parentAgency", "schoolName", "locationName", "defaultSignerTitle"]
     }
   },
   "firestore": {
@@ -327,6 +342,10 @@
     "/studyTopics/{topicId}": {
       "schema": { "$ref": "#/entities/StudyTopic" },
       "description": "Chuyên đề ôn tập và học liệu nhúng (YouTube, Website, Tài liệu)"
+    },
+    "/system/{docId}": {
+      "schema": { "$ref": "#/entities/AgencyConfig" },
+      "description": "Cấu hình hệ thống, bảng xếp hạng công bố và cấu hình tên cơ quan in ấn"
     },
     "/auditLogs/{logId}": {
       "schema": { "$ref": "#/entities/AuditLog" },

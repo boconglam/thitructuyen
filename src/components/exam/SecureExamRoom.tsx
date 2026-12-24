@@ -20,18 +20,25 @@ import {
   XCircle,
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
+import {
+  OfficialPrintModal,
+  PrintableDocumentItem,
+} from '../common/OfficialPrintModal';
 
 export const SecureExamRoom: React.FC = () => {
   const {
     activeExam,
     activeAttempt,
     questions,
+    currentAcademicYear,
     cancelActiveExam,
     updateExamAnswer,
     recordViolation,
     submitExam,
     isExamResultsPublished,
   } = useApp();
+
+  const [showScoreSlipModal, setShowScoreSlipModal] = useState(false);
 
   // Pre-exam verification step: 'pre_check' | 'taking' | 'submitted' | 'disqualified'
   const [examStep, setExamStep] = useState<'pre_check' | 'taking' | 'result'>('pre_check');
@@ -588,7 +595,8 @@ export const SecureExamRoom: React.FC = () => {
           <div className="flex items-center justify-center gap-3 pt-4 border-t border-slate-100">
             {isPublished && (
               <button
-                onClick={() => window.print()}
+                type="button"
+                onClick={() => setShowScoreSlipModal(true)}
                 className="flex items-center gap-2 px-4 py-2.5 rounded-xl border border-slate-200 text-slate-700 text-sm font-semibold hover:bg-slate-50 cursor-pointer"
               >
                 <Printer className="w-4 h-4" />
@@ -603,6 +611,58 @@ export const SecureExamRoom: React.FC = () => {
             </button>
           </div>
         </div>
+
+        {(() => {
+          const ratio =
+            activeAttempt.totalScore > 0
+              ? (activeAttempt.score / activeAttempt.totalScore) * 10
+              : activeAttempt.score;
+          const classification =
+            ratio >= 9
+              ? 'Xuất sắc'
+              : ratio >= 8
+              ? 'Giỏi'
+              : ratio >= 6.5
+              ? 'Khá'
+              : ratio >= 5
+              ? 'Trung bình'
+              : 'Chưa đạt';
+          const slipItem: PrintableDocumentItem = {
+            id: activeAttempt.id,
+            recipientType: 'individual',
+            recipientName: activeAttempt.studentName,
+            studentCode: activeAttempt.studentCode,
+            className: activeAttempt.className,
+            grade: activeExam.grade,
+            roomName: activeAttempt.roomName,
+            examTitle: activeExam.title,
+            examCode: activeExam.code,
+            subject: activeExam.subject,
+            academicYearName: currentAcademicYear?.name,
+            score: activeAttempt.score,
+            totalScore: activeAttempt.totalScore,
+            classification,
+            passed: activeAttempt.passed,
+            disqualified: isDisqualified,
+            answeredCount: Object.keys(activeAttempt.answers || {}).length,
+            totalQuestions: examQuestions.length,
+            violationCount: activeAttempt.violations.length,
+            startTime: activeAttempt.startTime,
+            submitTime: activeAttempt.submitTime,
+            proctorNotes: activeAttempt.proctorNotes,
+          };
+          return (
+            <OfficialPrintModal
+              isOpen={showScoreSlipModal}
+              onClose={() => setShowScoreSlipModal(false)}
+              initialMode="score_slip"
+              items={[slipItem]}
+              readOnlyStudentView={true}
+              allowModeSwitch={false}
+              contextTitle={`Phiếu báo điểm: ${activeExam.title}`}
+            />
+          );
+        })()}
       </div>
     );
   }

@@ -23,6 +23,7 @@ import {
   PublishedRankingSnapshot,
   SubjectItem,
   LearningMaterial,
+  AgencyPrintConfig,
 } from '../types';
 import {
   initialUsers,
@@ -40,6 +41,7 @@ import {
   initialRankingRules,
   initialPublishedRankings,
   initialSubjects,
+  initialAgencyPrintConfig,
 } from '../data/initialData';
 import { calculateContestRankings } from '../utils/rankingEngine';
 import { resolveEmbedMaterial } from '../utils/embedHelper';
@@ -71,6 +73,7 @@ import {
   saveRankingRulesToFirestore,
   savePublishedRankingsToFirestore,
   saveMoodleConfigToFirestore,
+  saveAgencyConfigToFirestore,
   upsertDocInFirestore,
   deleteDocFromFirestore,
   bulkUpsertDocsInFirestore,
@@ -80,6 +83,7 @@ import {
   subscribeToAttemptsInFirestore,
   subscribeToExamsInFirestore,
   subscribeToPublishedRankingsInFirestore,
+  subscribeToAgencyConfigInFirestore,
   buildDefaultPermissions,
   mergePermissionsWithDefaults,
 } from '../firebase/firestoreService';
@@ -290,10 +294,12 @@ interface AppContextType {
   unpublishRankingSnapshot: (snapshotId: string) => void;
   isExamResultsPublished: (examId: string) => boolean;
 
-  // Moodle Sync
+  // Moodle Sync & Agency Print Configuration
   moodleConfig: MoodleSyncConfig;
   updateMoodleConfig: (updates: Partial<MoodleSyncConfig>) => void;
   triggerMoodleSync: () => Promise<void>;
+  agencyConfig: AgencyPrintConfig;
+  updateAgencyConfig: (updates: Partial<AgencyPrintConfig>) => void;
 
   // Backup & Restore
   exportBackup: (customFilename?: string) => void;
@@ -448,6 +454,16 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   const [publishedRankings, setPublishedRankings] = useState<PublishedRankingSnapshot[]>(() => {
     const saved = localStorage.getItem(`${STORAGE_KEY}_publishedRankings`);
     return saved ? JSON.parse(saved) : initialPublishedRankings;
+  });
+
+  const [agencyConfig, setAgencyConfig] = useState<AgencyPrintConfig>(() => {
+    const saved = localStorage.getItem(`${STORAGE_KEY}_agencyConfig`);
+    if (!saved) return initialAgencyPrintConfig;
+    try {
+      return { ...initialAgencyPrintConfig, ...JSON.parse(saved) };
+    } catch {
+      return initialAgencyPrintConfig;
+    }
   });
 
   // Active Exam state for taking exam in real-time
@@ -641,6 +657,9 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     if (loaded.moodleConfig) {
       setMoodleConfig(loaded.moodleConfig);
     }
+    if (loaded.agencyConfig) {
+      setAgencyConfig({ ...initialAgencyPrintConfig, ...loaded.agencyConfig });
+    }
   };
 
   const loadFromFirebase = async (roleOverride?: UserRole): Promise<boolean> => {
@@ -691,6 +710,9 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         if (!mounted) return;
         if (pubData.publishedRankings && pubData.publishedRankings.length > 0) {
           setPublishedRankings(pubData.publishedRankings);
+        }
+        if (pubData.agencyConfig) {
+          setAgencyConfig({ ...initialAgencyPrintConfig, ...pubData.agencyConfig });
         }
         if (pubData.studyTopics.length > 0) {
           setStudyTopics((prev) => {
@@ -898,12 +920,16 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       );
       const unsubExams = subscribeToExamsInFirestore(false, handleRemoteExams);
       const unsubRankings = subscribeToPublishedRankingsInFirestore(handleRemoteRankings);
+      const unsubAgency = subscribeToAgencyConfigInFirestore((cfg) => {
+        if (active && cfg) setAgencyConfig({ ...initialAgencyPrintConfig, ...cfg });
+      });
 
       return () => {
         active = false;
         unsubAttempts();
         unsubExams();
         unsubRankings();
+        unsubAgency();
       };
     }
 
@@ -911,12 +937,16 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       const unsubAttempts = subscribeToAttemptsInFirestore({ mode: 'all' }, handleRemoteAttempts);
       const unsubExams = subscribeToExamsInFirestore(true, handleRemoteExams);
       const unsubRankings = subscribeToPublishedRankingsInFirestore(handleRemoteRankings);
+      const unsubAgency = subscribeToAgencyConfigInFirestore((cfg) => {
+        if (active && cfg) setAgencyConfig({ ...initialAgencyPrintConfig, ...cfg });
+      });
 
       return () => {
         active = false;
         unsubAttempts();
         unsubExams();
         unsubRankings();
+        unsubAgency();
       };
     }
 
@@ -943,6 +973,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         rankingRules,
         publishedRankings,
         moodleConfig,
+        agencyConfig,
       });
       if (res.success) {
         setFirebaseStatus('synced');
@@ -1004,6 +1035,9 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   useEffect(() => {
     localStorage.setItem(`${STORAGE_KEY}_publishedRankings`, JSON.stringify(publishedRankings));
   }, [publishedRankings]);
+  useEffect(() => {
+    localStorage.setItem(`${STORAGE_KEY}_agencyConfig`, JSON.stringify(agencyConfig));
+  }, [agencyConfig]);
 
   // Current Academic Year
   const currentAcademicYear = academicYears.find((y) => y.isCurrent) || academicYears[0];
@@ -3470,6 +3504,25 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     );
   };
 
+  // Agency / School Header Print Configuration
+  const updateAgencyConfig = (updates: Partial<AgencyPrintConfig>) => {
+    const nextConfig: AgencyPrintConfig = {
+      ...agencyConfig,
+      ...updates,
+    };
+    setAgencyConfig(nextConfig);
+    if (auth.currentUser && auth.currentUser.emailVerified) {
+      void saveAgencyConfigToFirestore(nextConfig).catch((err) =>
+        console.warn('Firestore agencyConfig sync warning:', err)
+      );
+    }
+    logAction(
+      'UPDATE',
+      'SYSTEM',
+      `Cập nhật thông tin cơ quan in ấn: ${nextConfig.parentAgency} — ${nextConfig.schoolName}`
+    );
+  };
+
   // Official Rankings & Rules Management
   const scopeLabel = (scope?: RankingRuleConfig['collectiveRankingScope']) =>
     scope === 'by_grade'
@@ -3670,6 +3723,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         moodleConfig,
         rankingRules,
         publishedRankings,
+        agencyConfig,
       },
     };
 
@@ -3738,6 +3792,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       if (data.moodleConfig) setMoodleConfig(data.moodleConfig);
       if (normalizedRules) setRankingRules(normalizedRules);
       if (data.publishedRankings) setPublishedRankings(data.publishedRankings);
+      if (data.agencyConfig) setAgencyConfig({ ...initialAgencyPrintConfig, ...data.agencyConfig });
 
       if (auth.currentUser && auth.currentUser.emailVerified) {
         void uploadStateToFirebase({
@@ -3755,6 +3810,9 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
           rankingRules: normalizedRules,
           publishedRankings: data.publishedRankings,
           moodleConfig: data.moodleConfig,
+          agencyConfig: data.agencyConfig
+            ? { ...initialAgencyPrintConfig, ...data.agencyConfig }
+            : undefined,
         });
       }
 
@@ -3786,6 +3844,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     setMoodleConfig(initialMoodleConfig);
     setRankingRules(initialRankingRules);
     setPublishedRankings(initialPublishedRankings);
+    setAgencyConfig(initialAgencyPrintConfig);
     setActiveExam(null);
     setActiveAttempt(null);
     setCurrentRole('student');
@@ -3897,6 +3956,8 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         moodleConfig,
         updateMoodleConfig,
         triggerMoodleSync,
+        agencyConfig,
+        updateAgencyConfig,
         exportBackup,
         restoreBackup,
         resetToDefaults,

@@ -28,6 +28,7 @@ import {
   Question,
   SchoolClass,
   AcademicYear,
+  AgencyPrintConfig,
 } from '../types';
 import firebaseConfig from '../../firebase-applet-config.json';
 import { auth, db, handleFirestoreError, OperationType } from './firebase';
@@ -764,6 +765,27 @@ export async function saveMoodleConfigToFirestore(config: MoodleSyncConfig): Pro
   }
 }
 
+export async function saveAgencyConfigToFirestore(config: AgencyPrintConfig): Promise<void> {
+  const docPath = 'system/agencyConfig';
+  try {
+    await setDoc(
+      doc(db, 'system', 'agencyConfig'),
+      stripUndefinedDeep({
+        parentAgency: clampStr(config.parentAgency, 200),
+        schoolName: clampStr(config.schoolName, 200),
+        locationName: clampStr(config.locationName, 120),
+        defaultSignerTitle: clampStr(config.defaultSignerTitle, 120),
+        defaultSignerName: clampStr(config.defaultSignerName, 160),
+        scoreSlipDocPrefix: clampStr(config.scoreSlipDocPrefix, 64),
+        certificateDocPrefix: clampStr(config.certificateDocPrefix, 64),
+        _syncedAt: new Date().toISOString(),
+      })
+    );
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, docPath);
+  }
+}
+
 export async function upsertDocInFirestore(
   colName: string,
   rawDocId: string,
@@ -970,6 +992,7 @@ export async function uploadStateToFirebase(state: {
   rankingRules?: any;
   publishedRankings?: any[];
   moodleConfig?: MoodleSyncConfig;
+  agencyConfig?: AgencyPrintConfig;
 }) {
   const syncTimestamp = new Date().toISOString();
   try {
@@ -997,6 +1020,7 @@ export async function uploadStateToFirebase(state: {
           rankingRules: true,
           publishedRankings: true,
           moodleConfig: true,
+          agencyConfig: true,
         },
       },
       { merge: true }
@@ -1029,6 +1053,16 @@ export async function uploadStateToFirebase(state: {
         doc(db, 'system', 'moodleConfig'),
         stripUndefinedDeep({
           ...state.moodleConfig,
+          _syncedAt: syncTimestamp,
+        })
+      );
+    }
+
+    if (state.agencyConfig) {
+      await setDoc(
+        doc(db, 'system', 'agencyConfig'),
+        stripUndefinedDeep({
+          ...state.agencyConfig,
           _syncedAt: syncTimestamp,
         })
       );
@@ -1140,13 +1174,16 @@ export interface LoadedFirebaseState {
   rankingRules?: RankingRuleConfig | null;
   publishedRankings?: PublishedRankingSnapshot[] | null;
   moodleConfig?: MoodleSyncConfig | null;
+  agencyConfig?: AgencyPrintConfig | null;
 }
 
 export async function loadPublicDataFromFirestore(): Promise<{
   publishedRankings: PublishedRankingSnapshot[] | null;
   studyTopics: StudyTopic[];
+  agencyConfig: AgencyPrintConfig | null;
 }> {
   let publishedRankings: PublishedRankingSnapshot[] | null = null;
+  let agencyConfig: AgencyPrintConfig | null = null;
   try {
     const pubSnap = await getDoc(doc(db, 'system', 'publishedRankings'));
     if (pubSnap.exists()) {
@@ -1159,8 +1196,17 @@ export async function loadPublicDataFromFirestore(): Promise<{
     // Public fallback gracefully ignored
   }
 
+  try {
+    const agencySnap = await getDoc(doc(db, 'system', 'agencyConfig'));
+    if (agencySnap.exists()) {
+      agencyConfig = stripSyncField(agencySnap.data() as AgencyPrintConfig);
+    }
+  } catch {
+    // Public fallback gracefully ignored
+  }
+
   const studyTopics = await fetchStudyTopicsFromFirestore(false);
-  return { publishedRankings, studyTopics };
+  return { publishedRankings, studyTopics, agencyConfig };
 }
 
 export async function loadStateFromFirebase(
@@ -1175,6 +1221,7 @@ export async function loadStateFromFirebase(
     let rankingRules: RankingRuleConfig | null = null;
     let publishedRankings: PublishedRankingSnapshot[] | null = null;
     let moodleConfig: MoodleSyncConfig | null = null;
+    let agencyConfig: AgencyPrintConfig | null = null;
     let emailAccounts: User[] | undefined = undefined;
 
     if (isAdminLevel) {
@@ -1194,6 +1241,15 @@ export async function loadStateFromFirebase(
       } catch {
         // Ignore
       }
+    }
+
+    try {
+      const agencySnap = await getDoc(doc(db, 'system', 'agencyConfig'));
+      if (agencySnap.exists()) {
+        agencyConfig = stripSyncField(agencySnap.data() as AgencyPrintConfig);
+      }
+    } catch {
+      // Ignore
     }
 
     try {
@@ -1262,6 +1318,7 @@ export async function loadStateFromFirebase(
       rankingRules,
       publishedRankings,
       moodleConfig,
+      agencyConfig,
     };
   } catch (error) {
     console.warn('Could not load from Firebase, falling back to local storage:', error);
@@ -1585,3 +1642,24 @@ export function subscribeToPublishedRankingsInFirestore(
     return () => {};
   }
 }
+
+export function subscribeToAgencyConfigInFirestore(
+  onUpdate: (config: AgencyPrintConfig) => void
+): Unsubscribe {
+  try {
+    return onSnapshot(
+      doc(db, 'system', 'agencyConfig'),
+      (snap) => {
+        if (snap.exists()) {
+          onUpdate(stripSyncField(snap.data() as AgencyPrintConfig));
+        }
+      },
+      () => {
+        // Ignore transient permission/offline warning
+      }
+    );
+  } catch {
+    return () => {};
+  }
+}
+

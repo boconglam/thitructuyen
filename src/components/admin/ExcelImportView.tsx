@@ -16,9 +16,10 @@ import {
   downloadStudentTemplate,
   downloadTeacherTemplate,
   downloadQuestionTemplate,
-  parseExcelFile
+  parseExcelFile,
+  parseQuestionsFromRows,
 } from '../../utils/excelHelper';
-import { Student, Teacher, Question } from '../../types';
+import { Student, Teacher } from '../../types';
 
 type ImportType = 'students' | 'teachers' | 'questions';
 
@@ -27,8 +28,9 @@ export const ExcelImportView: React.FC = () => {
   const [selectedType, setSelectedType] = useState<ImportType>('students');
   const [file, setFile] = useState<File | null>(null);
   const [parsedData, setParsedData] = useState<any[]>([]);
-  const [isProcessing, setIsProcessing] = useState(false);
+  const [, setIsProcessing] = useState(false);
   const [importSuccess, setImportSuccess] = useState<string | null>(null);
+  const [importError, setImportError] = useState<string | null>(null);
 
   const handleDownloadTemplate = () => {
     if (selectedType === 'students') downloadStudentTemplate();
@@ -43,12 +45,13 @@ export const ExcelImportView: React.FC = () => {
     setFile(selectedFile);
     setIsProcessing(true);
     setImportSuccess(null);
+    setImportError(null);
 
     try {
       const rows = await parseExcelFile(selectedFile);
       setParsedData(rows);
     } catch (err: any) {
-      alert('Không thể đọc tệp Excel: ' + err.message);
+      setImportError('Không thể đọc tệp Excel: ' + (err?.message || 'Lỗi định dạng tệp'));
       setParsedData([]);
     } finally {
       setIsProcessing(false);
@@ -56,8 +59,9 @@ export const ExcelImportView: React.FC = () => {
   };
 
   const handleCommitImport = () => {
+    setImportError(null);
     if (parsedData.length === 0) {
-      alert('Chưa có dữ liệu nào để nhập.');
+      setImportError('Chưa có dữ liệu nào để nhập.');
       return;
     }
 
@@ -113,44 +117,7 @@ export const ExcelImportView: React.FC = () => {
       bulkAddTeachers(teachersToInsert);
       setImportSuccess(`Đã nhập thành công ${teachersToInsert.length} giáo viên vào hệ thống!`);
     } else if (selectedType === 'questions') {
-      const questionsToInsert: Omit<Question, 'id' | 'createdAt' | 'createdBy'>[] = parsedData.map((row, idx) => {
-        const code = row['Mã câu hỏi'] || `Q-IMP-${Date.now()}-${idx + 1}`;
-        const subject = row['Môn học'] || 'Toán học';
-        const grade = Number(row['Khối'] || 12);
-        const topic = row['Chuyên đề'] || 'Chung';
-        const rawDiff = (row['Mức độ'] || 'Thông hiểu').toLowerCase();
-        let difficulty: Question['difficulty'] = 'medium';
-        if (rawDiff.includes('nhận biết') || rawDiff.includes('dễ')) difficulty = 'easy';
-        else if (rawDiff.includes('vận dụng cao') || rawDiff.includes('khó nhất')) difficulty = 'expert';
-        else if (rawDiff.includes('vận dụng')) difficulty = 'hard';
-
-        const optA = row['Đáp án A'] || 'Đáp án A';
-        const optB = row['Đáp án B'] || 'Đáp án B';
-        const optC = row['Đáp án C'] || 'Đáp án C';
-        const optD = row['Đáp án D'] || 'Đáp án D';
-
-        const rawCorrect = String(row['Đáp án đúng'] || 'A').trim().toUpperCase();
-        let correctIdx = '0';
-        if (rawCorrect === 'B' || rawCorrect === '1') correctIdx = '1';
-        else if (rawCorrect === 'C' || rawCorrect === '2') correctIdx = '2';
-        else if (rawCorrect === 'D' || rawCorrect === '3') correctIdx = '3';
-
-        return {
-          code,
-          subject,
-          grade,
-          topic,
-          difficulty,
-          type: 'single',
-          content: row['Nội dung câu hỏi'] || `Câu hỏi trắc nghiệm số ${idx + 1}`,
-          options: [optA, optB, optC, optD],
-          correctAnswers: [correctIdx],
-          explanation: row['Lời giải chi tiết'] || '',
-          points: Number(row['Điểm'] || 1),
-          tags: [subject, topic],
-        };
-      });
-
+      const questionsToInsert = parseQuestionsFromRows(parsedData);
       bulkAddQuestions(questionsToInsert);
       setImportSuccess(`Đã nhập thành công ${questionsToInsert.length} câu hỏi vào Ngân hàng đề thi!`);
     }
@@ -292,6 +259,14 @@ export const ExcelImportView: React.FC = () => {
           )}
         </div>
       </div>
+
+      {/* Error alert */}
+      {importError && (
+        <div className="p-4 rounded-xl bg-rose-50 border border-rose-200 flex items-center gap-3 text-rose-800 text-sm font-medium">
+          <AlertCircle className="w-5 h-5 text-rose-600 shrink-0" />
+          <span>{importError}</span>
+        </div>
+      )}
 
       {/* Success alert */}
       {importSuccess && (

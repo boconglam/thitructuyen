@@ -44,7 +44,20 @@
   background: #94a3b8;
 }
 
-/* Print styles for scorecards and statistics */
+@layer utilities {
+  .font-official-serif {
+    font-family: 'Source Serif 4', Georgia, 'Times New Roman', serif;
+  }
+  .font-ceremonial-display {
+    font-family: 'Playfair Display', 'Source Serif 4', Georgia, serif;
+  }
+}
+
+#official-print-root {
+  display: none;
+}
+
+/* Print styles for scorecards, certificates, and statistics */
 @media print {
   .no-print {
     display: none !important;
@@ -55,5 +68,18 @@
   body {
     background: white !important;
     color: black !important;
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+  body.official-print-open #root {
+    display: none !important;
+  }
+  body.official-print-open #official-print-root {
+    display: block !important;
+    width: 100% !important;
+    background: white !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
   }
 }
+

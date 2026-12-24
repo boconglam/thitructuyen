@@ -40,6 +40,11 @@ import {
   findRoomForStudentInExam,
   getEffectiveExamRooms,
 } from '../../utils/examRoomEngine';
+import {
+  OfficialPrintModal,
+  OfficialDocumentKind,
+  PrintableDocumentItem,
+} from '../common/OfficialPrintModal';
 
 type ReportTab = 'realtime' | 'individual' | 'classes' | 'rankings' | 'analytics';
 
@@ -56,6 +61,7 @@ export const ReportsAndAnalytics: React.FC = () => {
     toggleLockExamResults,
     currentAcademicYear,
     currentUser,
+    agencyConfig,
   } = useApp();
 
   const canManageAdminReports =
@@ -75,6 +81,19 @@ export const ReportsAndAnalytics: React.FC = () => {
 
   // PDF Preview & Print modal
   const [isPdfModalOpen, setIsPdfModalOpen] = useState(false);
+
+  // Score Slip & Administrative Certificate modal
+  const [officialPrintState, setOfficialPrintState] = useState<{
+    isOpen: boolean;
+    mode: OfficialDocumentKind;
+    items: PrintableDocumentItem[];
+    initialIndex: number;
+  }>({
+    isOpen: false,
+    mode: 'score_slip',
+    items: [],
+    initialIndex: 0,
+  });
 
   const selectedExam = exams.find((e) => e.id === selectedExamId) || exams[0];
   const examAttempts = attempts.filter((a) => a.examId === selectedExam?.id);
@@ -269,6 +288,92 @@ export const ReportsAndAnalytics: React.FC = () => {
     );
   };
 
+  const buildPrintableItemsFromAttempts = (
+    list: ExamAttempt[]
+  ): PrintableDocumentItem[] => {
+    const rankMap = new Map<string, number>();
+    rankedAttempts.forEach((a, i) => rankMap.set(a.id, i + 1));
+
+    const sortedPrizes = [...rankingRules.prizes].sort((a, b) => a.rank - b.rank);
+    const prizeTitleSlots: string[] = [];
+    sortedPrizes.forEach((p) => {
+      for (let k = 0; k < Math.max(0, p.count); k++) {
+        prizeTitleSlots.push(p.title);
+      }
+    });
+
+    return list.map((att) => {
+      const roomLabel =
+        att.roomName ||
+        (selectedExam
+          ? findRoomForStudentInExam(
+              selectedExam,
+              { id: att.studentId, studentCode: att.studentCode },
+              students,
+              classes
+            )?.name
+          : undefined);
+      const rankNum = rankMap.get(att.id);
+      const isValidWinner =
+        (att.status === 'submitted' || att.status === 'timeout') &&
+        att.score > 0 &&
+        rankNum !== undefined &&
+        rankNum >= 1 &&
+        rankNum <= prizeTitleSlots.length;
+      const officialAwardTitle = isValidWinner
+        ? `${prizeTitleSlots[rankNum - 1]} (Hạng ${rankNum})`
+        : undefined;
+
+      return {
+        id: att.id,
+        recipientType: 'individual',
+        recipientName: att.studentName,
+        studentCode: att.studentCode,
+        className: att.className,
+        grade: selectedExam?.grade,
+        roomName: roomLabel,
+        examTitle: selectedExam?.title || att.examTitle,
+        examCode: selectedExam?.code,
+        subject: selectedExam?.subject,
+        academicYearName: currentAcademicYear?.name,
+        score: att.score,
+        totalScore: att.totalScore,
+        rankLabel: rankNum ? `Hạng ${rankNum}/${examAttempts.length}` : undefined,
+        awardTitle: officialAwardTitle,
+        classification: getRankTitle(att.score),
+        passed: att.passed,
+        disqualified: att.status === 'disqualified',
+        answeredCount: Object.keys(att.answers || {}).length,
+        totalQuestions: selectedExam?.questionIds.length || 0,
+        violationCount: att.violations.length,
+        startTime: att.startTime,
+        submitTime: att.submitTime,
+        proctorNotes: att.proctorNotes,
+      };
+    });
+  };
+
+  const openPrintForAttempts = (
+    mode: OfficialDocumentKind,
+    list: ExamAttempt[],
+    targetAttemptId?: string
+  ) => {
+    const items = buildPrintableItemsFromAttempts(list);
+    if (items.length === 0) return;
+    const idx = targetAttemptId
+      ? Math.max(
+          0,
+          items.findIndex((i) => i.id === targetAttemptId)
+        )
+      : 0;
+    setOfficialPrintState({
+      isOpen: true,
+      mode,
+      items,
+      initialIndex: idx,
+    });
+  };
+
   return (
     <div className="space-y-6">
       {/* Top Header Bar */}
@@ -340,6 +445,28 @@ export const ReportsAndAnalytics: React.FC = () => {
             <Download className="w-3.5 h-3.5" />
             <span>Xuất Excel</span>
           </button>
+
+          {/* Print Score Slips & Administrative Certificates */}
+          {examAttempts.length > 0 && (
+            <>
+              <button
+                type="button"
+                onClick={() => openPrintForAttempts('score_slip', rankedAttempts)}
+                className="flex items-center gap-1.5 bg-slate-800 hover:bg-slate-900 text-white px-3.5 py-2 rounded-xl text-xs font-bold transition-all shadow-xs cursor-pointer"
+              >
+                <FileText className="w-3.5 h-3.5" />
+                <span>In Phiếu Điểm</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => openPrintForAttempts('certificate', rankedAttempts)}
+                className="flex items-center gap-1.5 bg-amber-600 hover:bg-amber-700 text-white px-3.5 py-2 rounded-xl text-xs font-bold transition-all shadow-xs cursor-pointer"
+              >
+                <Award className="w-3.5 h-3.5" />
+                <span>In Giấy Chứng Nhận</span>
+              </button>
+            </>
+          )}
 
           {/* Export PDF Button */}
           <button
@@ -695,13 +822,39 @@ export const ReportsAndAnalytics: React.FC = () => {
 
           {/* Individual Results Table */}
           <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-xs">
-            <div className="p-4 border-b border-slate-100 flex items-center justify-between">
+            <div className="p-4 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2">
               <h3 className="font-bold text-slate-900 text-sm">
                 Bảng Điểm Cá Nhân Thí Sinh ({filteredIndividualAttempts.length} bản ghi)
               </h3>
-              <span className="text-xs text-slate-400 font-mono">
-                {selectedExam.code} • Điểm đạt: {selectedExam.passingScore}/{selectedExam.totalPoints}đ
-              </span>
+              <div className="flex flex-wrap items-center gap-2">
+                {filteredIndividualAttempts.length > 0 && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        openPrintForAttempts('score_slip', filteredIndividualAttempts)
+                      }
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold cursor-pointer"
+                    >
+                      <FileText className="w-3.5 h-3.5 text-indigo-600" />
+                      <span>Thiết kế &amp; In Phiếu điểm</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        openPrintForAttempts('certificate', filteredIndividualAttempts)
+                      }
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 text-xs font-bold cursor-pointer"
+                    >
+                      <Award className="w-3.5 h-3.5 text-amber-600" />
+                      <span>In Giấy chứng nhận</span>
+                    </button>
+                  </>
+                )}
+                <span className="text-xs text-slate-400 font-mono">
+                  {selectedExam.code} • Điểm đạt: {selectedExam.passingScore}/{selectedExam.totalPoints}đ
+                </span>
+              </div>
             </div>
 
             <div className="overflow-x-auto">
@@ -763,16 +916,40 @@ export const ReportsAndAnalytics: React.FC = () => {
                         <td className="py-3 px-4 font-mono text-slate-400">
                           {att.submitTime ? new Date(att.submitTime).toLocaleString('vi-VN') : 'Đang thi'}
                         </td>
-                        <td className="py-3 px-4 text-right">
-                          <button
-                            type="button"
-                            onClick={() => setViewingAttempt(att)}
-                            className="p-1.5 rounded-lg text-slate-500 hover:text-indigo-600 hover:bg-indigo-50 transition-colors cursor-pointer inline-flex items-center gap-1"
-                            title="Xem chi tiết bài làm"
-                          >
-                            <Eye className="w-3.5 h-3.5" />
-                            <span>Xem bài</span>
-                          </button>
+                        <td className="py-3 px-4 text-right whitespace-nowrap">
+                          <div className="inline-flex items-center justify-end gap-1">
+                            <button
+                              type="button"
+                              onClick={() => setViewingAttempt(att)}
+                              className="p-1.5 rounded-lg text-slate-500 hover:text-indigo-600 hover:bg-indigo-50 transition-colors cursor-pointer inline-flex items-center gap-1"
+                              title="Xem chi tiết bài làm"
+                            >
+                              <Eye className="w-3.5 h-3.5" />
+                              <span>Xem bài</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                openPrintForAttempts('score_slip', filteredIndividualAttempts, att.id)
+                              }
+                              className="p-1.5 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-100 transition-colors cursor-pointer inline-flex items-center gap-1"
+                              title="Thiết kế & In Phiếu điểm thí sinh này"
+                            >
+                              <Printer className="w-3.5 h-3.5" />
+                              <span>Phiếu điểm</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                openPrintForAttempts('certificate', filteredIndividualAttempts, att.id)
+                              }
+                              className="p-1.5 rounded-lg text-amber-700 hover:bg-amber-50 transition-colors cursor-pointer inline-flex items-center gap-1"
+                              title="In Giấy chứng nhận A4/A5 ngang"
+                            >
+                              <Award className="w-3.5 h-3.5" />
+                              <span>Chứng nhận</span>
+                            </button>
+                          </div>
                         </td>
                       </tr>
                     ))
@@ -1042,7 +1219,31 @@ export const ReportsAndAnalytics: React.FC = () => {
               </div>
             </div>
 
-            <div className="flex justify-end">
+            <div className="flex flex-wrap items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  const target = viewingAttempt;
+                  setViewingAttempt(null);
+                  openPrintForAttempts('score_slip', [target], target.id);
+                }}
+                className="px-3.5 py-2 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <FileText className="w-3.5 h-3.5" />
+                <span>In Phiếu điểm</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const target = viewingAttempt;
+                  setViewingAttempt(null);
+                  openPrintForAttempts('certificate', [target], target.id);
+                }}
+                className="px-3.5 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <Award className="w-3.5 h-3.5" />
+                <span>In Giấy chứng nhận</span>
+              </button>
               <button
                 type="button"
                 onClick={() => setViewingAttempt(null)}
@@ -1086,18 +1287,45 @@ export const ReportsAndAnalytics: React.FC = () => {
 
             {/* Formal Printable Document Content */}
             <div className="border border-slate-300 p-8 rounded-2xl bg-white space-y-6 text-slate-900">
-              {/* Official Header */}
-              <div className="grid grid-cols-2 text-center text-xs pb-4 border-b border-slate-300">
-                <div>
-                  <p className="font-bold uppercase tracking-wider">HỘI ĐỒNG KHẢO THÍ & ĐÁNH GIÁ</p>
-                  <p className="font-black text-indigo-900 uppercase">CỔNG THI TRỰC TUYẾN TDC3HTP</p>
-                  <p className="text-[10px] text-slate-500 font-mono mt-0.5">Mã số: TDC3HTP-{selectedExam.code}</p>
+              {/* Official Administrative Header */}
+              <div className="grid grid-cols-2 text-center pb-4 border-b border-slate-300 font-official-serif gap-2">
+                <div className="flex flex-col items-center">
+                  <p className="font-medium uppercase tracking-[0.03em] text-slate-800 text-[10px]">
+                    {agencyConfig.parentAgency}
+                  </p>
+                  <p
+                    className={`font-bold text-slate-950 uppercase mt-0.5 text-[10px] tracking-[0.01em] ${
+                      (agencyConfig.schoolName || '').trim().length <= 54 ? 'whitespace-nowrap' : ''
+                    }`}
+                  >
+                    {agencyConfig.schoolName}
+                  </p>
+                  <svg viewBox="0 0 180 6" className="w-[92px] h-[5px] mx-auto mt-1" aria-hidden="true">
+                    <rect x="0" y="1.5" width="180" height="1.8" fill="#0f172a" />
+                  </svg>
+                  <p className="text-[9.5px] text-slate-600 font-mono mt-1">
+                    Mã đề: {selectedExam.code}
+                  </p>
                 </div>
-                <div>
-                  <p className="font-bold uppercase tracking-wider">CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM</p>
-                  <p className="font-bold underline text-xs">Độc lập - Tự do - Hạnh phúc</p>
-                  <p className="text-[10px] text-slate-500 mt-1 italic">
-                    Hà Nội, ngày {new Date().getDate()} tháng {new Date().getMonth() + 1} năm {new Date().getFullYear()}
+                <div className="flex flex-col items-center">
+                  <p className="font-bold uppercase tracking-[0.015em] text-[10px] whitespace-nowrap">
+                    CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM
+                  </p>
+                  <div className="inline-flex flex-col items-center mt-0.5">
+                    <span className="font-bold text-[11px] whitespace-nowrap">
+                      Độc lập - Tự do - Hạnh phúc
+                    </span>
+                    <svg
+                      viewBox="0 0 220 8"
+                      className="w-full h-[5px] mt-[2px]"
+                      preserveAspectRatio="none"
+                      aria-hidden="true"
+                    >
+                      <rect x="0" y="1.5" width="220" height="2" fill="#0f172a" />
+                    </svg>
+                  </div>
+                  <p className="text-[9.5px] text-slate-600 mt-1.5 italic">
+                    {agencyConfig.locationName}, ngày {new Date().getDate()} tháng {new Date().getMonth() + 1} năm {new Date().getFullYear()}
                   </p>
                 </div>
               </div>
@@ -1236,6 +1464,18 @@ export const ReportsAndAnalytics: React.FC = () => {
           </div>
         </div>
       )}
+
+      {/* Official Score Slip & Administrative Certificate Designer Modal */}
+      <OfficialPrintModal
+        isOpen={officialPrintState.isOpen}
+        onClose={() =>
+          setOfficialPrintState((prev) => ({ ...prev, isOpen: false }))
+        }
+        initialMode={officialPrintState.mode}
+        items={officialPrintState.items}
+        initialIndex={officialPrintState.initialIndex}
+        contextTitle={selectedExam ? `Kỳ thi: ${selectedExam.title}` : undefined}
+      />
     </div>
   );
 };

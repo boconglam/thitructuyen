@@ -14,6 +14,7 @@ import {
   RankingRuleConfig,
   PublishedRankingSnapshot,
   SubjectItem,
+  AgencyPrintConfig,
 } from '../types';
 
 export const initialAcademicYears: AcademicYear[] = [
@@ -1461,4 +1462,15 @@ export const initialSubjects: SubjectItem[] = [
     createdAt: '2025-09-01',
   },
 ];
+
+export const initialAgencyPrintConfig: AgencyPrintConfig = {
+  parentAgency: 'SỞ GD&ĐT VĨNH LONG',
+  schoolName: 'TRƯỜNG TRUNG HỌC PHỔ THÔNG HUỲNH TẤN PHÁT',
+  locationName: 'Vĩnh Long',
+  defaultSignerTitle: 'HIỆU TRƯỞNG',
+  defaultSignerName: '',
+  scoreSlipDocPrefix: 'PĐ-THPTHTP',
+  certificateDocPrefix: 'GCN-THPTHTP',
+};
+
 

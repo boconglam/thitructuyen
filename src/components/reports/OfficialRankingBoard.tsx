@@ -40,7 +40,14 @@ import {
   Layers,
   Building2,
   Globe,
+  Printer,
+  FileText,
 } from 'lucide-react';
+import {
+  OfficialPrintModal,
+  OfficialDocumentKind,
+  PrintableDocumentItem,
+} from '../common/OfficialPrintModal';
 
 interface OfficialRankingBoardProps {
   defaultExamId?: string;
@@ -83,6 +90,7 @@ export const OfficialRankingBoard: React.FC<OfficialRankingBoardProps> = ({
     latestPublishedRanking,
     publishOfficialRankings,
     unpublishRankingSnapshot,
+    currentAcademicYear,
     currentUser,
   } = useApp();
 
@@ -127,6 +135,17 @@ export const OfficialRankingBoard: React.FC<OfficialRankingBoardProps> = ({
   const [denominatorInput, setDenominatorInput] = useState<number>(0);
   const [confirmUnpublishId, setConfirmUnpublishId] = useState<string | null>(null);
   const [viewingSnapshot, setViewingSnapshot] = useState<PublishedRankingSnapshot | null>(null);
+  const [printState, setPrintState] = useState<{
+    isOpen: boolean;
+    mode: OfficialDocumentKind;
+    items: PrintableDocumentItem[];
+    initialIndex: number;
+  }>({
+    isOpen: false,
+    mode: 'certificate',
+    items: [],
+    initialIndex: 0,
+  });
 
   const toggleExamSelection = (examId: string) => {
     setSelectedExamIds((prev) => {
@@ -355,6 +374,123 @@ export const OfficialRankingBoard: React.FC<OfficialRankingBoardProps> = ({
     .filter((e) => selectedExamIds.includes(e.id))
     .map((e) => e.title);
 
+  const openCollectiveCertificates = (targetClassId?: string) => {
+    const eligible = computed.classRankings.filter((c) => c.isEligible);
+    const sourceList = eligible.length > 0 ? eligible : computed.classRankings;
+    if (sourceList.length === 0) return;
+
+    const examNames =
+      selectedExamTitles.length === 1
+        ? selectedExamTitles[0]
+        : `Hội thi tổng hợp (${selectedExamTitles.length} cuộc thi)`;
+
+    const items: PrintableDocumentItem[] = sourceList.map((cls) => ({
+      id: `cls-cert-${cls.classId}`,
+      recipientType: 'collective',
+      recipientName: cls.className,
+      className: cls.className,
+      grade: cls.grade,
+      examTitle: examNames,
+      academicYearName: currentAcademicYear?.name,
+      score: Number(cls.compositeScore.toFixed(2)),
+      totalScore:
+        activeRulesForCalc.theoreticalMaxScale +
+        Math.max(...activeRulesForCalc.bonusBrackets.map((b) => b.points), 10),
+      awardTitle: cls.awardTitle || undefined,
+      rankLabel: cls.rank ? `Hạng ${cls.rank}` : undefined,
+      customAchievementText: cls.awardTitle
+        ? `Đã đạt ${cls.awardTitle} (${cls.rankingScopeLabel || 'Toàn trường'}, Số điểm: ${cls.compositeScore.toFixed(
+            2
+          )}) trong ${examNames}.`
+        : `Đã hoàn thành tốt ${examNames} (${cls.rankingScopeLabel || 'Toàn trường'}, Số điểm: ${cls.compositeScore.toFixed(
+            2
+          )}).`,
+    }));
+
+    const idx = targetClassId
+      ? Math.max(
+          0,
+          sourceList.findIndex((c) => c.classId === targetClassId)
+        )
+      : 0;
+    setPrintState({
+      isOpen: true,
+      mode: 'certificate',
+      items,
+      initialIndex: idx,
+    });
+  };
+
+  const openIndividualPrint = (
+    mode: OfficialDocumentKind,
+    targetStudentId?: string
+  ) => {
+    const source =
+      filteredIndividuals.length > 0
+        ? filteredIndividuals
+        : computed.individualRankings;
+    if (source.length === 0) return;
+    const examNames =
+      selectedExamTitles.length === 1
+        ? selectedExamTitles[0]
+        : `Hội thi tổng hợp (${selectedExamTitles.length} cuộc thi)`;
+
+    // Build official award slots strictly from Organizing Committee prize rules
+    const sortedPrizes = [...activeRulesForCalc.prizes].sort((a, b) => a.rank - b.rank);
+    const individualPrizeSlots: string[] = [];
+    sortedPrizes.forEach((p) => {
+      for (let k = 0; k < Math.max(0, p.count); k++) {
+        individualPrizeSlots.push(p.title);
+      }
+    });
+
+    const items: PrintableDocumentItem[] = source.map((ind) => {
+      const score10 = Number((ind.convertedScore100 / 10).toFixed(2));
+      const matchedPrizeTitle =
+        ind.totalRawScore > 0 && ind.rank >= 1 && ind.rank <= individualPrizeSlots.length
+          ? `${individualPrizeSlots[ind.rank - 1]} (Hạng ${ind.rank})`
+          : undefined;
+      return {
+        id: `ind-cert-${ind.studentId}`,
+        recipientType: 'individual',
+        recipientName: ind.studentName,
+        studentCode: ind.studentCode,
+        className: ind.className,
+        examTitle: examNames,
+        academicYearName: currentAcademicYear?.name,
+        score: ind.totalRawScore,
+        totalScore: ind.totalPossibleScore,
+        convertedScore100: ind.convertedScore100,
+        rankLabel: `Hạng ${ind.rank}`,
+        awardTitle: matchedPrizeTitle,
+        classification:
+          score10 >= 9
+            ? 'Xuất sắc'
+            : score10 >= 8
+            ? 'Giỏi'
+            : score10 >= 6.5
+            ? 'Khá'
+            : score10 >= 5
+            ? 'Trung bình'
+            : 'Chưa đạt',
+        passed: score10 >= 5,
+      };
+    });
+
+    const idx = targetStudentId
+      ? Math.max(
+          0,
+          source.findIndex((s) => s.studentId === targetStudentId)
+        )
+      : 0;
+    setPrintState({
+      isOpen: true,
+      mode,
+      items,
+      initialIndex: idx,
+    });
+  };
+
   return (
     <div className="space-y-6">
       {/* Inline Feedback Banner */}
@@ -416,6 +552,24 @@ export const OfficialRankingBoard: React.FC<OfficialRankingBoardProps> = ({
                 <span>{showRuleEditor ? 'Ẩn cấu hình điều lệ' : 'Điều chỉnh Điều lệ & Giải thưởng'}</span>
               </button>
             )}
+
+            <button
+              type="button"
+              onClick={() =>
+                boardView === 'collective' && isClassRankingEnabled
+                  ? openCollectiveCertificates()
+                  : openIndividualPrint('certificate')
+              }
+              disabled={
+                boardView === 'collective' && isClassRankingEnabled
+                  ? computed.classRankings.length === 0
+                  : computed.individualRankings.length === 0
+              }
+              className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-amber-600 hover:bg-amber-700 text-white transition-all cursor-pointer disabled:opacity-50"
+            >
+              <Award className="w-3.5 h-3.5" />
+              <span>In Giấy Chứng Nhận</span>
+            </button>
 
             <button
               type="button"
@@ -1394,6 +1548,7 @@ export const OfficialRankingBoard: React.FC<OfficialRankingBoardProps> = ({
                       <th className="py-3 px-3">Hạng TB cá nhân</th>
                       <th className="py-3 px-3">TG hoàn thành TB</th>
                       <th className="py-3 px-3">Trạng thái / Phân định</th>
+                      <th className="py-3 px-3 text-right">Chứng nhận</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
@@ -1592,6 +1747,20 @@ export const OfficialRankingBoard: React.FC<OfficialRankingBoardProps> = ({
                               </span>
                             )}
                           </td>
+
+                          <td className="py-3 px-3 text-right whitespace-nowrap">
+                            {cls.isEligible && (
+                              <button
+                                type="button"
+                                onClick={() => openCollectiveCertificates(cls.classId)}
+                                className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 text-[11px] font-bold cursor-pointer"
+                                title="In Giấy chứng nhận tập thể lớp"
+                              >
+                                <Award className="w-3 h-3" />
+                                <span>In GCN</span>
+                              </button>
+                            )}
+                          </td>
                         </tr>
                       );
                     })}
@@ -1656,13 +1825,14 @@ export const OfficialRankingBoard: React.FC<OfficialRankingBoardProps> = ({
                   <th className="py-3 px-4">Số bài hợp lệ</th>
                   <th className="py-3 px-4">Tổng điểm</th>
                   <th className="py-3 px-4">Quy đổi (/100)</th>
-                  <th className="py-3 px-4 text-right">Thời gian làm bài</th>
+                  <th className="py-3 px-4">Thời gian làm bài</th>
+                  <th className="py-3 px-4 text-right">Chứng nhận &amp; Phiếu điểm</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {filteredIndividuals.length === 0 ? (
                   <tr>
-                    <td colSpan={8} className="py-8 text-center text-slate-400">
+                    <td colSpan={9} className="py-8 text-center text-slate-400">
                       Chưa có bài thi hợp lệ trong phạm vi cuộc thi đã chọn.
                     </td>
                   </tr>
@@ -1695,11 +1865,33 @@ export const OfficialRankingBoard: React.FC<OfficialRankingBoardProps> = ({
                       <td className="py-3 px-4 font-bold text-emerald-700">
                         {ind.convertedScore100.toFixed(2)} đ
                       </td>
-                      <td className="py-3 px-4 text-right font-mono font-semibold text-slate-700">
+                      <td className="py-3 px-4 font-mono font-semibold text-slate-700">
                         <span className="inline-flex items-center gap-1">
                           <Clock className="w-3 h-3 text-slate-400" />
                           {formatDurationSeconds(ind.totalDurationSeconds)}
                         </span>
+                      </td>
+                      <td className="py-3 px-4 text-right whitespace-nowrap">
+                        <div className="inline-flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => openIndividualPrint('score_slip', ind.studentId)}
+                            className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 text-[11px] font-bold cursor-pointer"
+                            title="In Phiếu điểm"
+                          >
+                            <FileText className="w-3 h-3 text-indigo-600" />
+                            <span>Phiếu điểm</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => openIndividualPrint('certificate', ind.studentId)}
+                            className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 text-[11px] font-bold cursor-pointer"
+                            title="In Giấy chứng nhận"
+                          >
+                            <Printer className="w-3 h-3" />
+                            <span>Chứng nhận</span>
+                          </button>
+                        </div>
                       </td>
                     </tr>
                   ))
@@ -1952,6 +2144,19 @@ export const OfficialRankingBoard: React.FC<OfficialRankingBoardProps> = ({
           </div>
         </div>
       )}
+
+      <OfficialPrintModal
+        isOpen={printState.isOpen}
+        onClose={() => setPrintState((prev) => ({ ...prev, isOpen: false }))}
+        initialMode={printState.mode}
+        items={printState.items}
+        initialIndex={printState.initialIndex}
+        contextTitle={
+          selectedExamTitles.length === 1
+            ? selectedExamTitles[0]
+            : `Tổng hợp ${selectedExamTitles.length} cuộc thi`
+        }
+      />
     </div>
   );
 };

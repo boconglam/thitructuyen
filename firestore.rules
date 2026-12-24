@@ -303,7 +303,7 @@ service cloud.firestore {
 
     match /system/{docId} {
       allow get: if isValidId(docId) && (
-        docId == 'connection_test' || docId == 'publishedRankings' || isApprovedTeacher()
+        docId == 'connection_test' || docId == 'publishedRankings' || docId == 'agencyConfig' || isApprovedTeacher()
       );
       allow list: if isAdmin();
       allow create, update, delete: if isValidId(docId) && isAdmin();

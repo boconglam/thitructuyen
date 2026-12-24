@@ -5,6 +5,10 @@ import { formatDurationSeconds, groupClassRankingsByScope } from '../../utils/ra
 import { findRoomForStudentInExam } from '../../utils/examRoomEngine';
 import { EmbeddedMaterialViewer } from '../common/EmbeddedMaterialViewer';
 import {
+  OfficialPrintModal,
+  PrintableDocumentItem,
+} from '../common/OfficialPrintModal';
+import {
   FileText,
   Award,
   BookOpen,
@@ -18,6 +22,7 @@ import {
   Youtube,
   Globe,
   Video,
+  Printer,
 } from 'lucide-react';
 
 export const StudentPortal: React.FC = () => {
@@ -31,11 +36,13 @@ export const StudentPortal: React.FC = () => {
     studyTopics,
     latestPublishedRanking,
     isExamResultsPublished,
+    currentAcademicYear,
   } = useApp();
 
   const [activeTab, setActiveTab] = useState<'exams' | 'history' | 'rankings' | 'topics'>('exams');
   const [selectedTopic, setSelectedTopic] = useState<StudyTopic | null>(null);
   const [activeMaterial, setActiveMaterial] = useState<LearningMaterial | null>(null);
+  const [scoreSlipItem, setScoreSlipItem] = useState<PrintableDocumentItem | null>(null);
   const [classScopeView, setClassScopeView] = useState<CollectiveRankingScope>(
     () => latestPublishedRanking?.rulesSnapshot?.collectiveRankingScope || 'school'
   );
@@ -324,13 +331,76 @@ export const StudentPortal: React.FC = () => {
                     </p>
                   </div>
 
-                  <div className="text-right sm:self-center">
+                  <div className="text-right sm:self-center flex flex-col items-end gap-2">
                     {published ? (
                       <>
-                        <div className="text-3xl font-black text-indigo-600">
-                          {atm.score} <span className="text-sm font-normal text-slate-400">/ {atm.totalScore}</span>
+                        <div>
+                          <div className="text-3xl font-black text-indigo-600">
+                            {atm.score} <span className="text-sm font-normal text-slate-400">/ {atm.totalScore}</span>
+                          </div>
+                          <span className="text-[11px] text-emerald-600 font-semibold block">
+                            Đã công bố chính thức
+                          </span>
                         </div>
-                        <span className="text-[11px] text-emerald-600 font-semibold">Đã công bố chính thức</span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const matchedExam = exams.find((e) => e.id === atm.examId);
+                            const roomLabel =
+                              atm.roomName ||
+                              (matchedExam
+                                ? findRoomForStudentInExam(
+                                    matchedExam,
+                                    {
+                                      id: student?.id || currentUser?.studentId || currentUser?.id,
+                                      studentCode: atm.studentCode,
+                                    },
+                                    students,
+                                    classes
+                                  )?.name
+                                : undefined);
+                            const ratio =
+                              atm.totalScore > 0 ? (atm.score / atm.totalScore) * 10 : atm.score;
+                            const classification =
+                              ratio >= 9
+                                ? 'Xuất sắc'
+                                : ratio >= 8
+                                ? 'Giỏi'
+                                : ratio >= 6.5
+                                ? 'Khá'
+                                : ratio >= 5
+                                ? 'Trung bình'
+                                : 'Chưa đạt';
+                            setScoreSlipItem({
+                              id: atm.id,
+                              recipientType: 'individual',
+                              recipientName: atm.studentName,
+                              studentCode: atm.studentCode,
+                              className: atm.className,
+                              grade: matchedExam?.grade,
+                              roomName: roomLabel,
+                              examTitle: matchedExam?.title || atm.examTitle,
+                              examCode: matchedExam?.code,
+                              subject: matchedExam?.subject,
+                              academicYearName: currentAcademicYear?.name,
+                              score: atm.score,
+                              totalScore: atm.totalScore,
+                              classification,
+                              passed: atm.passed,
+                              disqualified: atm.status === 'disqualified',
+                              answeredCount: Object.keys(atm.answers || {}).length,
+                              totalQuestions: matchedExam?.questionIds.length,
+                              violationCount: atm.violations.length,
+                              startTime: atm.startTime,
+                              submitTime: atm.submitTime,
+                              proctorNotes: atm.proctorNotes,
+                            });
+                          }}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 text-xs font-bold cursor-pointer transition-colors"
+                        >
+                          <Printer className="w-3.5 h-3.5" />
+                          <span>In Phiếu điểm</span>
+                        </button>
                       </>
                     ) : (
                       <div className="px-4 py-2.5 rounded-xl bg-slate-100 border border-slate-200 text-center">
@@ -726,6 +796,20 @@ export const StudentPortal: React.FC = () => {
           </div>
         </div>
       )}
+
+      {/* Score Slip Print Modal (Read-only student view) */}
+      {scoreSlipItem && (
+        <OfficialPrintModal
+          isOpen={true}
+          onClose={() => setScoreSlipItem(null)}
+          initialMode="score_slip"
+          items={[scoreSlipItem]}
+          readOnlyStudentView={true}
+          allowModeSwitch={false}
+          contextTitle={`Phiếu báo điểm: ${scoreSlipItem.examTitle}`}
+        />
+      )}
     </div>
   );
 };
+

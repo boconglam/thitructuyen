@@ -38,6 +38,7 @@ export const HomeroomClassManagement: React.FC = () => {
     attempts,
     questions,
     currentAcademicYear,
+    agencyConfig,
     addStudent,
     updateStudent,
     deleteStudent,
@@ -1685,17 +1686,44 @@ export const HomeroomClassManagement: React.FC = () => {
 
             <div className="p-8 overflow-y-auto space-y-6 flex-1 bg-white print:p-0 print:m-0" id="print-area">
               {/* Official Ministerial Header */}
-              <div className="flex justify-between items-start text-xs border-b border-slate-300 pb-4">
-                <div className="text-center font-bold text-slate-800">
-                  <div>SỞ GIÁO DỤC VÀ ĐÀO TẠO</div>
-                  <div>TRƯỜNG THPT CHUYÊN TDC3HTP</div>
-                  <div className="text-[10px] font-normal text-slate-500 mt-0.5">Số: ....../BC-TDC3HTP</div>
+              <div className="grid grid-cols-2 items-start gap-2 border-b border-slate-300 pb-4 font-official-serif">
+                <div className="text-center flex flex-col items-center text-slate-800">
+                  <div className="font-medium uppercase tracking-[0.03em] text-[10px]">
+                    {agencyConfig.parentAgency}
+                  </div>
+                  <div
+                    className={`font-bold uppercase text-slate-950 mt-0.5 text-[10px] tracking-[0.01em] ${
+                      (agencyConfig.schoolName || '').trim().length <= 54 ? 'whitespace-nowrap' : ''
+                    }`}
+                  >
+                    {agencyConfig.schoolName}
+                  </div>
+                  <svg viewBox="0 0 180 6" className="w-[92px] h-[5px] mx-auto mt-1" aria-hidden="true">
+                    <rect x="0" y="1.5" width="180" height="1.8" fill="#0f172a" />
+                  </svg>
+                  <div className="text-[9.5px] font-normal text-slate-500 mt-1">
+                    Số: ....../BC-{agencyConfig.scoreSlipDocPrefix || 'THPTHTP'}
+                  </div>
                 </div>
-                <div className="text-center font-bold text-slate-900">
-                  <div>CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM</div>
-                  <div className="font-serif italic font-normal text-slate-700 text-[11px]">Độc lập - Tự do - Hạnh phúc</div>
-                  <div className="text-[10px] text-slate-400 mt-1 font-normal font-sans">
-                    Hà Nội, ngày {new Date().getDate()} tháng {new Date().getMonth() + 1} năm {new Date().getFullYear()}
+                <div className="text-center flex flex-col items-center font-bold text-slate-900">
+                  <div className="uppercase text-[10px] tracking-[0.015em] whitespace-nowrap">
+                    CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM
+                  </div>
+                  <div className="inline-flex flex-col items-center mt-0.5">
+                    <span className="font-bold text-slate-950 text-[11px] whitespace-nowrap">
+                      Độc lập - Tự do - Hạnh phúc
+                    </span>
+                    <svg
+                      viewBox="0 0 220 8"
+                      className="w-full h-[5px] mt-[2px]"
+                      preserveAspectRatio="none"
+                      aria-hidden="true"
+                    >
+                      <rect x="0" y="1.5" width="220" height="2" fill="#0f172a" />
+                    </svg>
+                  </div>
+                  <div className="text-[9.5px] text-slate-500 mt-1.5 font-normal italic">
+                    {agencyConfig.locationName}, ngày {new Date().getDate()} tháng {new Date().getMonth() + 1} năm {new Date().getFullYear()}
                   </div>
                 </div>
               </div>

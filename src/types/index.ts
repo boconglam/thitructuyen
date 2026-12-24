@@ -426,3 +426,16 @@ export interface PublishedRankingSnapshot {
   isActive: boolean;
 }
 
+export type PrintPaperSize = 'a4_landscape' | 'a5_landscape' | 'a4_portrait';
+
+export interface AgencyPrintConfig {
+  parentAgency: string;
+  schoolName: string;
+  locationName: string;
+  defaultSignerTitle: string;
+  defaultSignerName: string;
+  scoreSlipDocPrefix: string;
+  certificateDocPrefix: string;
+}
+
+

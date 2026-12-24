@@ -319,7 +319,7 @@ export const StudyTopicManagement: React.FC = () => {
         };
       default:
         return {
-          label: 'Website nhúng',
+          label: 'Website / Tài liệu',
           cls: 'bg-emerald-50 text-emerald-700 border-emerald-200',
           icon: Globe,
         };
@@ -333,10 +333,10 @@ export const StudyTopicManagement: React.FC = () => {
         <div>
           <h2 className="text-xl font-bold text-slate-900 flex items-center gap-2.5">
             <BookOpen className="w-6 h-6 text-indigo-600" />
-            <span>Quản lý Chuyên đề & Học liệu nhúng</span>
+            <span>Quản lý Chuyên đề &amp; Học liệu</span>
           </h2>
           <p className="text-xs sm:text-sm text-slate-500 mt-1">
-            Biên soạn chuyên đề ôn tập, thêm/sửa/xóa học liệu và nhúng trực tiếp video YouTube, Google Drive/Docs, hoặc website học tập khác ({studyTopics.length} chuyên đề · {totalMaterialsCount} học liệu).
+            Biên soạn chuyên đề ôn tập, thêm/sửa/xóa học liệu video YouTube, Google Drive/Docs, hoặc website/tài liệu học tập ({studyTopics.length} chuyên đề · {totalMaterialsCount} học liệu).
           </p>
         </div>
 
@@ -590,7 +590,7 @@ export const StudyTopicManagement: React.FC = () => {
                       className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold cursor-pointer transition-colors"
                     >
                       <Youtube className="w-4 h-4" />
-                      <span>+ Nhúng YouTube</span>
+                      <span>+ YouTube</span>
                     </button>
                     <button
                       type="button"
@@ -598,7 +598,7 @@ export const StudyTopicManagement: React.FC = () => {
                       className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold cursor-pointer transition-colors"
                     >
                       <Globe className="w-4 h-4" />
-                      <span>+ Nhúng Website / Tài liệu</span>
+                      <span>+ Website / Tài liệu</span>
                     </button>
                   </div>
                 </div>
@@ -630,7 +630,7 @@ export const StudyTopicManagement: React.FC = () => {
                         Chuyên đề này chưa có học liệu nào
                       </p>
                       <p className="text-xs text-slate-500 mt-1">
-                        Hãy thêm liên kết YouTube, Google Drive/Docs, GeoGebra hoặc website học tập để nhúng trực tiếp cho học sinh ôn tập.
+                        Hãy thêm liên kết YouTube, Google Drive/Docs, GeoGebra hoặc Website/Tài liệu học tập để học sinh ôn tập.
                       </p>
                     </div>
                     <button
@@ -639,7 +639,7 @@ export const StudyTopicManagement: React.FC = () => {
                       className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold cursor-pointer"
                     >
                       <Plus className="w-4 h-4" />
-                      <span>Thêm / Nhúng học liệu đầu tiên</span>
+                      <span>Thêm học liệu đầu tiên</span>
                     </button>
                   </div>
                 ) : (
@@ -771,7 +771,7 @@ export const StudyTopicManagement: React.FC = () => {
             </div>
           ) : (
             <div className="bg-white rounded-2xl border border-slate-200 p-12 text-center text-sm text-slate-500">
-              Chọn hoặc tạo mới một chuyên đề để quản lý và nhúng học liệu.
+              Chọn hoặc tạo mới một chuyên đề để quản lý học liệu.
             </div>
           )}
         </div>
@@ -927,7 +927,7 @@ export const StudyTopicManagement: React.FC = () => {
                   {selectedTopic.title}
                 </span>
                 <h3 className="text-base font-bold text-slate-900">
-                  {editingMaterial ? 'Chỉnh sửa Học liệu nhúng' : 'Thêm & Nhúng Học liệu mới'}
+                  {editingMaterial ? 'Chỉnh sửa Học liệu' : 'Thêm Học liệu mới'}
                 </h3>
               </div>
               <button
@@ -949,14 +949,14 @@ export const StudyTopicManagement: React.FC = () => {
             <form onSubmit={handleSaveMaterial} className="space-y-4 text-xs">
               <div>
                 <label className="block font-bold text-slate-700 mb-1">
-                  Đường dẫn nguồn (URL YouTube, Website, Google Drive/Docs, hoặc dán mã &lt;iframe&gt;) <span className="text-rose-500">*</span>
+                  Đường dẫn nguồn (URL YouTube, Website/Tài liệu, Google Drive/Docs) <span className="text-rose-500">*</span>
                 </label>
                 <input
                   type="text"
                   required
                   value={materialForm.url}
                   onChange={(e) => handleMaterialUrlChange(e.target.value)}
-                  placeholder="VD: https://www.youtube.com/watch?v=... hoặc https://www.geogebra.org/graphing hoặc <iframe src='...'>"
+                  placeholder="VD: https://www.youtube.com/watch?v=... hoặc https://www.geogebra.org/graphing"
                   className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 font-mono text-xs focus:outline-none focus:border-indigo-500"
                 />
                 {liveResolvedEmbed && (
@@ -966,7 +966,7 @@ export const StudyTopicManagement: React.FC = () => {
                         <div className="flex items-center gap-1.5">
                           <Sparkles className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
                           <span>
-                            Đã nhận diện nguồn <strong>{liveResolvedEmbed.sourceName}</strong> → Tự động chuyển sang liên kết nhúng an toàn.
+                            Đã nhận diện nguồn <strong>{liveResolvedEmbed.sourceName}</strong> → Liên kết hiển thị hợp lệ và an toàn.
                           </span>
                         </div>
                         <button
@@ -1016,9 +1016,9 @@ export const StudyTopicManagement: React.FC = () => {
                     }}
                     className="w-full px-3 py-2.5 rounded-xl border border-slate-200 focus:outline-none focus:border-indigo-500"
                   >
-                    <option value="youtube">Video YouTube nhúng</option>
-                    <option value="website">Website / Công cụ học tập nhúng</option>
-                    <option value="document">Tài liệu / PDF / Google Drive & Slides</option>
+                    <option value="youtube">YouTube</option>
+                    <option value="website">Website / Tài liệu</option>
+                    <option value="document">Tài liệu / PDF / Google Drive &amp; Slides</option>
                     <option value="video">Video nền tảng khác (Vimeo / Stream)</option>
                   </select>
                 </div>
@@ -1070,12 +1070,12 @@ export const StudyTopicManagement: React.FC = () => {
               {showLiveEmbedPreview && liveResolvedEmbed?.valid && (
                 <div className="space-y-1.5">
                   <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">
-                    Xem trước trình nhúng trực tiếp:
+                    Xem trước học liệu:
                   </span>
                   <EmbeddedMaterialViewer
                     material={{
                       id: 'preview',
-                      title: materialForm.title || 'Xem trước học liệu nhúng',
+                      title: materialForm.title || 'Xem trước học liệu',
                       type: hasManualTypeOverride
                         ? materialForm.type
                         : liveResolvedEmbed.detectedType,
@@ -1101,7 +1101,7 @@ export const StudyTopicManagement: React.FC = () => {
                   type="submit"
                   className="px-5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold cursor-pointer"
                 >
-                  {editingMaterial ? 'Cập nhật học liệu' : 'Lưu & Nhúng học liệu'}
+                  {editingMaterial ? 'Cập nhật học liệu' : 'Lưu học liệu'}
                 </button>
               </div>
             </form>

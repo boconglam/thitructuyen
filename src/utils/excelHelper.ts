@@ -1,4 +1,5 @@
 import * as XLSX from 'xlsx';
+import { Question, QuestionDifficulty } from '../types';
 
 // Export arbitrary data array to an Excel (.xlsx) file
 export function exportToExcel(data: any[], fileName: string, sheetName: string = 'Sheet1') {
@@ -141,6 +142,160 @@ export function downloadClassTemplate() {
     },
   ];
   exportToExcel(sampleData, 'Mau_Nhap_Danh_Sach_Lop_TDC3HTP', 'DanhSachLop');
+}
+
+export const QUESTION_DIFFICULTY_LABELS: Record<QuestionDifficulty, string> = {
+  easy: 'Nhận biết',
+  medium: 'Thông hiểu',
+  hard: 'Vận dụng',
+  expert: 'Vận dụng cao',
+};
+
+export function normalizeQuestionDifficulty(rawVal: unknown): QuestionDifficulty {
+  const s = String(rawVal ?? '')
+    .trim()
+    .toLowerCase();
+  if (!s) return 'medium';
+  if (s === 'easy' || s.includes('nhận biết') || s.includes('dễ')) return 'easy';
+  if (
+    s === 'expert' ||
+    s.includes('vận dụng cao') ||
+    s.includes('vd cao') ||
+    s.includes('khó nhất') ||
+    s.includes('giỏi')
+  ) {
+    return 'expert';
+  }
+  if (s === 'hard' || s.includes('vận dụng') || s.includes('khá') || s.includes('khó')) {
+    return 'hard';
+  }
+  if (s === 'medium' || s.includes('thông hiểu') || s.includes('trung bình')) return 'medium';
+  return 'medium';
+}
+
+export function parseQuestionCorrectAnswers(rawVal: unknown): string[] {
+  const raw = String(rawVal ?? 'A').trim().toUpperCase();
+  if (!raw) return ['0'];
+  const tokens = raw
+    .split(/[;,|\s]+/)
+    .map((t) => t.trim())
+    .filter(Boolean);
+
+  const mapped = tokens
+    .map((t): string | null => {
+      if (t === 'A' || t === '0') return '0';
+      if (t === 'B' || t === '1') return '1';
+      if (t === 'C' || t === '2') return '2';
+      if (t === 'D' || t === '3') return '3';
+      return null;
+    })
+    .filter((v): v is string => v !== null);
+
+  return mapped.length > 0 ? Array.from(new Set(mapped)) : ['0'];
+}
+
+export function formatQuestionCorrectLetters(correctAnswers: string[]): string {
+  const letters = (correctAnswers || []).map((ans) => {
+    const trimmed = String(ans).trim().toUpperCase();
+    if (trimmed === '0' || trimmed === 'A') return 'A';
+    if (trimmed === '1' || trimmed === 'B') return 'B';
+    if (trimmed === '2' || trimmed === 'C') return 'C';
+    if (trimmed === '3' || trimmed === 'D') return 'D';
+    return trimmed;
+  });
+  return letters.length > 0 ? letters.join('; ') : 'A';
+}
+
+export function formatQuestionsForExcel(questions: Question[]) {
+  return questions.map((q, idx) => ({
+    'STT': idx + 1,
+    'Mã câu hỏi': q.code,
+    'Môn học': q.subject,
+    'Khối': q.grade,
+    'Chuyên đề': q.topic,
+    'Mức độ': QUESTION_DIFFICULTY_LABELS[q.difficulty] || q.difficulty,
+    'Nội dung câu hỏi': q.content,
+    'Đáp án A': q.options?.[0] || '',
+    'Đáp án B': q.options?.[1] || '',
+    'Đáp án C': q.options?.[2] || '',
+    'Đáp án D': q.options?.[3] || '',
+    'Đáp án đúng': formatQuestionCorrectLetters(q.correctAnswers),
+    'Lời giải chi tiết': q.explanation || '',
+    'Điểm': q.points,
+    'Từ khóa': (q.tags || []).join(', '),
+    'Ngày tạo': q.createdAt,
+  }));
+}
+
+export function parseQuestionsFromRows(
+  rows: Record<string, any>[],
+  fallbackSubject = 'Toán học'
+): Omit<Question, 'id' | 'createdAt' | 'createdBy'>[] {
+  const nonEmptyRows = rows.filter((row) =>
+    Object.values(row || {}).some((val) => String(val ?? '').trim() !== '')
+  );
+
+  return nonEmptyRows.map((row, idx) => {
+    const pick = (...keys: string[]) => {
+      for (const k of keys) {
+        if (row[k] !== undefined && String(row[k]).trim() !== '') {
+          return String(row[k]).trim();
+        }
+      }
+      return '';
+    };
+
+    const code =
+      pick('Mã câu hỏi', 'Mã', 'code', 'Code') || `Q-IMP-${Date.now().toString().slice(-4)}-${idx + 1}`;
+    const subject = pick('Môn học', 'Môn', 'subject', 'Subject') || fallbackSubject;
+
+    const rawGradeStr = pick('Khối', 'Khối lớp', 'grade', 'Grade');
+    const parsedGradeNum = Number(rawGradeStr.replace(/[^\d]/g, ''));
+    const grade = parsedGradeNum > 0 ? parsedGradeNum : 12;
+
+    const topic = pick('Chuyên đề', 'Chủ đề', 'topic', 'Topic') || 'Chung';
+    const difficulty = normalizeQuestionDifficulty(
+      pick('Mức độ', 'Mức độ phân loại', 'Phân loại', 'difficulty', 'Difficulty')
+    );
+
+    const optA = pick('Đáp án A', 'Phương án A', 'optionA') || 'Đáp án A';
+    const optB = pick('Đáp án B', 'Phương án B', 'optionB') || 'Đáp án B';
+    const optC = pick('Đáp án C', 'Phương án C', 'optionC') || 'Đáp án C';
+    const optD = pick('Đáp án D', 'Phương án D', 'optionD') || 'Đáp án D';
+
+    const correctAnswers = parseQuestionCorrectAnswers(
+      pick('Đáp án đúng', 'Đáp án', 'correctAnswers', 'correct')
+    );
+    const content =
+      pick('Nội dung câu hỏi', 'Nội dung', 'Câu hỏi', 'content', 'Content') ||
+      `Câu hỏi trắc nghiệm số ${idx + 1}`;
+    const explanation = pick('Lời giải chi tiết', 'Lời giải', 'Hướng dẫn giải', 'explanation');
+    const rawPoints = Number(pick('Điểm', 'Số điểm', 'points'));
+    const points = !Number.isNaN(rawPoints) && rawPoints > 0 ? rawPoints : 1;
+
+    const rawTags = pick('Từ khóa', 'Thẻ', 'tags');
+    const tags = rawTags
+      ? rawTags
+          .split(',')
+          .map((t) => t.trim())
+          .filter(Boolean)
+      : [subject, topic];
+
+    return {
+      code,
+      subject,
+      grade,
+      topic,
+      difficulty,
+      type: correctAnswers.length > 1 ? 'multiple' : 'single',
+      content,
+      options: [optA, optB, optC, optD],
+      correctAnswers,
+      explanation,
+      points,
+      tags,
+    };
+  });
 }
 
 // Parse an uploaded Excel file to Array of JSON objects
